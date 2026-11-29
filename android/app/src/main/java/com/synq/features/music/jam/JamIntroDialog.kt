@@ -36,18 +36,29 @@ import com.synq.ui.theme.Spacing
  * Features 4-character uppercase paste-friendly code entry, loading states,
  * double-submit protection, and inline error display from server acks.
  */
+internal fun mapJamJoinError(rawMessage: String?): String = when (rawMessage) {
+    "NOT_FOUND", "Room not found" -> "Jam session not found. Check the code."
+    "INVALID_PROTOCOL" -> "Please update Synq to join."
+    "REMOVED" -> "You were removed from this Jam."
+    else -> rawMessage ?: "Failed to join Jam"
+}
+
 @Composable
 fun JamIntroDialog(
     onDismiss: () -> Unit,
     onStartJam: (onComplete: (Result<Unit>) -> Unit) -> Unit,
     onJoinJam: (code: String, onComplete: (Result<Unit>) -> Unit) -> Unit,
-    onSuccessNav: () -> Unit = {}
+    onSuccessNav: () -> Unit = {},
+    initialCode: String = "",
+    initialError: String? = null
 ) {
     val haptic = LocalHapticFeedback.current
-    var enterCode by remember { mutableStateOf("") }
+    var enterCode by remember(initialCode) {
+        mutableStateOf(initialCode.filter { it.isLetterOrDigit() }.take(4).uppercase())
+    }
     var isStarting by remember { mutableStateOf(false) }
     var isJoining by remember { mutableStateOf(false) }
-    var inlineError by remember { mutableStateOf<String?>(null) }
+    var inlineError by remember(initialError) { mutableStateOf(initialError) }
 
     val isLoading = isStarting || isJoining
 
@@ -259,12 +270,7 @@ fun JamIntroDialog(
                                     }
                                     res.onFailure { err ->
                                         haptic.performHapticFeedback(HapticFeedbackType.Reject)
-                                        inlineError = when (err.message) {
-                                            "NOT_FOUND" -> "Jam session not found. Check the code."
-                                            "INVALID_PROTOCOL" -> "Please update Synq to join."
-                                            "REMOVED" -> "You were removed from this Jam."
-                                            else -> err.message ?: "Failed to join Jam"
-                                        }
+                                        inlineError = mapJamJoinError(err.message)
                                     }
                                 }
                             }

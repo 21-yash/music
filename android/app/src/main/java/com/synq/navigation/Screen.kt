@@ -157,11 +157,19 @@ sealed class Screen(
     )
 
     data object Jam : Screen(
-        route = "music/jam",
+        route = "music/jam?roomCode={roomCode}",
         label = "Jam Session",
         selectedIcon = Icons.Filled.LibraryMusic,
         unselectedIcon = Icons.Outlined.LibraryMusic,
-    )
+    ) {
+        fun createRoute(roomCode: String? = null): String {
+            return if (!roomCode.isNullOrBlank()) {
+                "music/jam?roomCode=${android.net.Uri.encode(roomCode)}"
+            } else {
+                "music/jam"
+            }
+        }
+    }
 
     data object PopularArtists : Screen(
         route = "music/popular_artists",

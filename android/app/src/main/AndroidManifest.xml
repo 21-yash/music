@@ -44,6 +44,9 @@
                 <data android:scheme="https" android:host="21yash.online" android:pathPrefix="/track" />
                 <data android:scheme="https" android:host="21yash.online" android:pathPrefix="/song" />
                 <data android:scheme="https" android:host="21yash.online" android:pathPrefix="/playlist" />
+                <data android:scheme="https" android:host="21yash.online" android:pathPrefix="/album" />
+                <data android:scheme="https" android:host="21yash.online" android:pathPrefix="/artist" />
+                <data android:scheme="https" android:host="21yash.online" android:pathPrefix="/jam" />
             </intent-filter>
         </activity>
 

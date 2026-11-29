@@ -72,11 +72,16 @@ fun AppNavHost(
             }
         },
     ) {
-        composable(Screen.Home.route) {
+        composable(
+            route = Screen.Home.route,
+            deepLinks = listOf(
+                navDeepLink { uriPattern = "synq://home" }
+            )
+        ) {
             HomeScreen(
                 navController = navController,
                 rootViewModel = rootViewModel,
-                onNavigateToJam = { navController.navigate(Screen.Jam.route) },
+                onNavigateToJam = { navController.navigate(Screen.Jam.createRoute()) },
                 onMatchClick = { matchId ->
                     navController.navigate(Screen.MatchDetails().createRoute(matchId))
                 },
@@ -198,7 +203,12 @@ fun AppNavHost(
             )
         }
 
-        composable(Screen.Sports.route) {
+        composable(
+            route = Screen.Sports.route,
+            deepLinks = listOf(
+                navDeepLink { uriPattern = "synq://sports" }
+            )
+        ) {
             SportsScreen(
                 navController = navController,
                 rootViewModel = rootViewModel,
@@ -310,7 +320,23 @@ fun AppNavHost(
         }
 
 
-        composable(Screen.Jam.route) {
+        composable(
+            route = Screen.Jam.route,
+            arguments = listOf(
+                navArgument("roomCode") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            ),
+            deepLinks = listOf(
+                navDeepLink { uriPattern = "synq://jam" },
+                navDeepLink { uriPattern = "synq://jam/{roomCode}" },
+                navDeepLink { uriPattern = "https://21yash.online/jam" },
+                navDeepLink { uriPattern = "https://21yash.online/jam/{roomCode}" }
+            )
+        ) { backStackEntry ->
+            val roomCode = backStackEntry.arguments?.getString("roomCode")
             com.synq.features.music.jam.JamScreen(
                 onBackClick = {
                     if (navController.previousBackStackEntry != null) {
@@ -322,6 +348,7 @@ fun AppNavHost(
                     }
                 },
                 onNavigateToSearch = { navController.navigate(Screen.Search.route) },
+                initialRoomCode = roomCode,
                 rootViewModel = rootViewModel
             )
         }

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Sync
 import com.synq.features.music.util.SeekHold
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -94,9 +95,11 @@ fun JamScreen(
     onBackClick: () -> Unit,
     onNavigateToSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
+    initialRoomCode: String? = null,
     rootViewModel: RootViewModel = hiltViewModel()
 ) {
     val uiState by rootViewModel.jamUiState.collectAsState()
+    val currentUser by rootViewModel.user.collectAsState()
     val jamState by rootViewModel.jamState.collectAsState()
     val room by rootViewModel.jamRoom.collectAsState()
     val clientState by rootViewModel.jamClientState.collectAsState()
@@ -119,10 +122,50 @@ fun JamScreen(
     val pinkText = if (isDark) PinkPrimary else PinkDeep
 
     var showIntroDialog by remember { mutableStateOf(false) }
+    var dialogInitialCode by remember { mutableStateOf("") }
+    var dialogInitialError by remember { mutableStateOf<String?>(null) }
+    var handledDeepLinkCode by rememberSaveable { mutableStateOf<String?>(null) }
     var showConfirmEndDialog by remember { mutableStateOf(false) }
     var showPeopleSheet by remember { mutableStateOf(false) }
     var isHistoryExpanded by remember { mutableStateOf(false) }
     var showReconnectingChip by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialRoomCode, currentUser) {
+        val raw = initialRoomCode?.trim()?.uppercase()
+        if (raw.isNullOrBlank() || handledDeepLinkCode == raw) return@LaunchedEffect
+
+        val isValidCode = raw.length == 4 && raw.all { it.isLetterOrDigit() }
+        if (!isValidCode) {
+            handledDeepLinkCode = raw
+            dialogInitialCode = raw.filter { it.isLetterOrDigit() }.take(4)
+            dialogInitialError = "Invalid Jam code. Enter a 4-character code."
+            showIntroDialog = true
+            return@LaunchedEffect
+        }
+
+        if (uiState.isInJam) {
+            handledDeepLinkCode = raw
+            if (!uiState.sessionCode.equals(raw, ignoreCase = true)) {
+                com.synq.ui.toast.SynqToastManager.show(
+                    "Already in Jam ${uiState.sessionCode.orEmpty()}. Leave current Jam to join $raw.",
+                    com.synq.ui.toast.SynqToastType.INFO
+                )
+            }
+            return@LaunchedEffect
+        }
+
+        // Wait until the authenticated user profile has loaded before auto-joining on cold start
+        if (currentUser == null) return@LaunchedEffect
+
+        handledDeepLinkCode = raw
+        rootViewModel.joinJam(raw) { res ->
+            res.onFailure { err ->
+                dialogInitialCode = raw
+                dialogInitialError = mapJamJoinError(err.message)
+                showIntroDialog = true
+            }
+        }
+    }
 
     LaunchedEffect(clientState, hasPendingCommand) {
         if (clientState is JamClientState.Reconnecting) {
@@ -263,7 +306,11 @@ fun JamScreen(
 
     if (showIntroDialog) {
         JamIntroDialog(
-            onDismiss = { showIntroDialog = false },
+            onDismiss = {
+                showIntroDialog = false
+                dialogInitialCode = ""
+                dialogInitialError = null
+            },
             onStartJam = { onComplete ->
                 rootViewModel.startJam(onComplete = onComplete)
             },
@@ -272,7 +319,11 @@ fun JamScreen(
             },
             onSuccessNav = {
                 showIntroDialog = false
-            }
+                dialogInitialCode = ""
+                dialogInitialError = null
+            },
+            initialCode = dialogInitialCode,
+            initialError = dialogInitialError
         )
     }
 
@@ -403,12 +454,14 @@ fun JamScreen(
                                 pressedScale = MotionTokens.ChipPressScale,
                                 onClick = {
                                     haptic.performConfirm()
+                                    val shareUrl = "https://21yash.online/jam/$code"
+                                    val shareText = "Join my Synq Jam — $shareUrl (code: $code)"
                                     val sendIntent = Intent().apply {
                                         action = Intent.ACTION_SEND
-                                        putExtra(Intent.EXTRA_TEXT, "Join my Synq Jam — code $code")
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
                                         type = "text/plain"
                                     }
-                                    context.startActivity(Intent.createChooser(sendIntent, "Join my Synq Jam — code $code"))
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share Jam Room"))
                                 }
                             ),
                         contentAlignment = Alignment.Center
@@ -474,6 +527,8 @@ fun JamScreen(
                                 pressedScale = MotionTokens.ButtonPressScale,
                                 onClick = {
                                     haptic.performConfirm()
+                                    dialogInitialCode = ""
+                                    dialogInitialError = null
                                     showIntroDialog = true
                                 }
                             )
