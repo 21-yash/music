@@ -12,6 +12,8 @@
     { "source": "/artist", "destination": "/api/share?type=artist" },
     { "source": "/artist/:id*", "destination": "/api/share?type=artist&id=:id*" },
     { "source": "/album", "destination": "/api/share?type=album" },
-    { "source": "/album/:id*", "destination": "/api/share?type=album&id=:id*" }
+    { "source": "/album/:id*", "destination": "/api/share?type=album&id=:id*" },
+    { "source": "/jam", "destination": "/api/share?type=jam" },
+    { "source": "/jam/:id*", "destination": "/api/share?type=jam&id=:id*" }
   ]
 }

@@ -1,0 +1,1112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>404 — No Signal · Synq</title>
+  <meta name="description" content="This page dropped off the air. Retune and get back to Synq.">
+  <meta name="theme-color" content="#141116">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="noindex">
+
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3">
+  <link rel="alternate icon" type="image/png" href="/logo.png?v=3">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700&family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="/assets/tokens.css">
+
+  <style>
+    body {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: clamp(20px, 4vw, 40px) 0 56px;
+      text-align: center;
+    }
+
+    .set {
+      position: relative;
+      width: min(520px, 100%);
+      padding-top: 64px;
+      margin: 0 auto;
+    }
+
+    /* Antenna */
+    .antenna {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      width: 220px;
+      height: 90px;
+      transform: translateX(-50%);
+      overflow: visible;
+    }
+
+    .antenna .ear {
+      transform-box: fill-box;
+      transform-origin: 50% 100%;
+      stroke: #7a7082;
+      stroke-width: 3;
+      stroke-linecap: round;
+    }
+
+    .antenna .tip { fill: var(--ink-muted); }
+    .antenna .base { fill: var(--surface); stroke: var(--border-strong); }
+
+    /* TV body */
+    .tv {
+      position: relative;
+      background: linear-gradient(180deg, var(--surface-high), var(--bg-lowest));
+      border: 1px solid var(--border);
+      border-radius: 26px;
+      padding: 16px 16px 14px;
+      box-shadow: 0 28px 72px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(247, 243, 248, 0.06);
+    }
+
+    .screen {
+      position: relative;
+      overflow: hidden;
+      aspect-ratio: 4 / 3;
+      border-radius: 18px / 22px;
+      background: #08060a;
+      box-shadow: inset 0 0 0 2px #000, inset 0 0 40px rgba(0, 0, 0, 0.9), 0 0 0 1px var(--border);
+      isolation: isolate;
+    }
+
+    /* Layer 1: the picture you get when tuned in */
+    .picture {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: radial-gradient(ellipse at 50% 40%, #2d1220, var(--bg-lowest) 72%);
+    }
+
+    .picture img {
+      height: 60px;
+      width: auto;
+      object-fit: contain;
+    }
+
+    .picture .name {
+      font-family: var(--font-display);
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+    }
+
+    .picture .sub {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .eq {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 26px;
+      margin-top: 2px;
+    }
+
+    .eq i {
+      width: 5px;
+      border-radius: 2px;
+      background: linear-gradient(var(--pink-glow), var(--pink-deep));
+      animation: eq 1s ease-in-out infinite;
+    }
+
+    .eq i:nth-child(1) { animation-delay: -0.2s; }
+    .eq i:nth-child(2) { animation-delay: -0.6s; }
+    .eq i:nth-child(3) { animation-delay: -0.4s; }
+    .eq i:nth-child(4) { animation-delay: -0.8s; }
+    .eq i:nth-child(5) { animation-delay: -0.1s; }
+
+    @keyframes eq {
+      0%, 100% { height: 20%; }
+      50% { height: 100%; }
+    }
+
+    .picture a.go {
+      margin-top: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: var(--pink);
+      color: #fff;
+      padding: 9px 16px;
+      border-radius: var(--r-pill);
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 0.35s var(--ease), transform 0.35s var(--ease), background-color 0.15s var(--ease);
+    }
+
+    .picture a.go:hover {
+      background: var(--pink-deep);
+    }
+
+    .locked .picture {
+      z-index: 5;
+    }
+
+    .locked .picture a.go {
+      pointer-events: auto;
+      opacity: 1;
+      transform: none;
+    }
+
+    /* Layer 2: static */
+    #noise {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      pointer-events: none;
+    }
+
+    /* Layer 3: roll bar + scanlines + vignette */
+    .roll {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 28%;
+      z-index: 2;
+      pointer-events: none;
+      background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.08), transparent);
+      animation: roll 4.5s linear infinite;
+    }
+
+    @keyframes roll {
+      from { top: -30%; }
+      to { top: 110%; }
+    }
+
+    .scan {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      background:
+        repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.28) 0 1px, transparent 1px 3px),
+        radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.58) 100%);
+    }
+
+    /* On-screen display */
+    .osd {
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      pointer-events: none;
+      font-family: var(--font-mono);
+      transition: opacity 0.2s linear;
+    }
+
+    .osd .ch {
+      position: absolute;
+      top: 14px;
+      left: 16px;
+      font-size: 12.5px;
+      background: rgba(0, 0, 0, 0.6);
+      padding: 3px 7px;
+      color: #5cf2a8;
+      letter-spacing: 0.12em;
+      text-shadow: 0 0 8px rgba(92, 242, 168, 0.55);
+    }
+
+    .osd .rec {
+      position: absolute;
+      top: 14px;
+      right: 16px;
+      font-size: 11px;
+      color: #fff;
+      letter-spacing: 0.14em;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .osd .rec b {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--pink);
+      box-shadow: 0 0 10px var(--pink);
+      animation: blink 1.2s steps(1) infinite;
+    }
+
+    @keyframes blink {
+      50% { opacity: 0; }
+    }
+
+    .osd .center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .glitch {
+      position: relative;
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: clamp(64px, 18vw, 120px);
+      line-height: 1;
+      letter-spacing: -0.05em;
+      color: #fff;
+      text-shadow: 0 0 24px rgba(255, 255, 255, 0.35);
+      animation: jitter 3.2s infinite;
+    }
+
+    .glitch::before,
+    .glitch::after {
+      content: attr(data-t);
+      position: absolute;
+      inset: 0;
+      mix-blend-mode: screen;
+    }
+
+    .glitch::before {
+      color: var(--pink);
+      transform: translate(-3px, 0);
+      clip-path: inset(0 0 55% 0);
+      animation: slice1 2.4s infinite steps(1);
+    }
+
+    .glitch::after {
+      color: #22d3ee;
+      transform: translate(3px, 0);
+      clip-path: inset(55% 0 0 0);
+      animation: slice2 2.9s infinite steps(1);
+    }
+
+    @keyframes jitter {
+      0%, 92%, 100% { transform: none; }
+      93% { transform: translate(2px, -1px) skewX(3deg); }
+      95% { transform: translate(-3px, 1px); }
+      97% { transform: translate(1px, 0) skewX(-4deg); }
+    }
+
+    @keyframes slice1 {
+      0% { clip-path: inset(0 0 60% 0); }
+      25% { clip-path: inset(30% 0 35% 0); }
+      50% { clip-path: inset(10% 0 70% 0); }
+      75% { clip-path: inset(45% 0 20% 0); }
+    }
+
+    @keyframes slice2 {
+      0% { clip-path: inset(60% 0 0 0); }
+      25% { clip-path: inset(20% 0 55% 0); }
+      50% { clip-path: inset(70% 0 5% 0); }
+      75% { clip-path: inset(40% 0 30% 0); }
+    }
+
+    .osd .label {
+      font-size: 12.5px;
+      letter-spacing: 0.3em;
+      color: #fff;
+      background: rgba(0, 0, 0, 0.6);
+      padding: 4px 10px 4px 14px;
+    }
+
+    .osd .bar {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      letter-spacing: 0.12em;
+      color: #fff;
+      text-shadow: 0 1px 3px #000, 0 0 6px #000;
+    }
+
+    /* TV chin: speaker + knobs */
+    .chin {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 8px 0;
+    }
+
+    .speaker {
+      display: flex;
+      gap: 5px;
+    }
+
+    .speaker i {
+      width: 3px;
+      height: 22px;
+      border-radius: 2px;
+      background: #09070b;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+    }
+
+    .led {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-dim);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    .led b {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--pink);
+      box-shadow: 0 0 8px var(--pink);
+      transition: background 0.3s, box-shadow 0.3s;
+    }
+
+    .locked .led b {
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+
+    .knobs {
+      display: flex;
+      gap: 10px;
+    }
+
+    .knob {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #443a4c, #141116 72%);
+      border: 1px solid var(--border-strong);
+      position: relative;
+    }
+
+    .knob::after {
+      content: '';
+      position: absolute;
+      top: 3px;
+      left: 50%;
+      width: 2px;
+      height: 7px;
+      margin-left: -1px;
+      background: var(--ink-muted);
+      border-radius: 2px;
+    }
+
+    .knob:nth-child(2)::after {
+      transform: rotate(55deg);
+      transform-origin: 50% 9px;
+    }
+
+    /* Tuner */
+    .tuner {
+      margin-top: 18px;
+      text-align: left;
+      background: var(--surface-low);
+      border: 1px solid var(--border);
+      border-radius: var(--r-lg);
+      padding: 16px 20px 14px;
+    }
+
+    .tuner-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .tuner-head-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .sound-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 28px;
+      padding: 0 9px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ink-muted);
+      transition: border-color 0.15s var(--ease), color 0.15s var(--ease);
+    }
+
+    .sound-toggle:hover {
+      border-color: var(--border-strong);
+      color: var(--ink);
+    }
+
+    .sound-toggle.muted {
+      color: var(--ink-dim);
+    }
+
+    .tuner-head .t {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--ink-dim);
+    }
+
+    .freq {
+      font-family: var(--font-mono);
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .freq small {
+      font-size: 11px;
+      color: var(--ink-muted);
+      margin-left: 4px;
+      letter-spacing: 0.08em;
+    }
+
+    .dial {
+      position: relative;
+      height: 46px;
+    }
+
+    .ticks {
+      position: absolute;
+      inset: 0 0 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+    }
+
+    .ticks i {
+      width: 1px;
+      background: var(--border-strong);
+      height: 10px;
+    }
+
+    .ticks i.m {
+      height: 18px;
+      background: var(--ink-muted);
+    }
+
+    .nums {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--ink-dim);
+    }
+
+    .needle {
+      position: absolute;
+      top: -4px;
+      bottom: 14px;
+      width: 2px;
+      margin-left: -1px;
+      background: var(--pink);
+      box-shadow: 0 0 12px var(--pink);
+      border-radius: 2px;
+      pointer-events: none;
+    }
+
+    .needle::before {
+      content: '';
+      position: absolute;
+      top: -2px;
+      left: -4px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--pink);
+    }
+
+    .dial input[type=range] {
+      position: absolute;
+      inset: -6px 0 0;
+      width: 100%;
+      height: calc(100% + 6px);
+      opacity: 0;
+      cursor: grab;
+      margin: 0;
+    }
+
+    .dial input[type=range]:active { cursor: grabbing; }
+    .dial:focus-within { outline: 2px solid var(--pink); outline-offset: 8px; border-radius: 6px; }
+
+    .meter {
+      margin-top: 12px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .meter .strength {
+      display: flex;
+      align-items: flex-end;
+      gap: 3px;
+      height: 14px;
+    }
+
+    .meter .strength i {
+      width: 4px;
+      border-radius: 1px;
+      background: var(--border);
+      transition: background 0.15s;
+    }
+
+    .meter .strength i:nth-child(1) { height: 25%; }
+    .meter .strength i:nth-child(2) { height: 45%; }
+    .meter .strength i:nth-child(3) { height: 65%; }
+    .meter .strength i:nth-child(4) { height: 85%; }
+    .meter .strength i:nth-child(5) { height: 100%; }
+    .meter .strength i.on { background: var(--pink); }
+    .locked .meter .strength i.on { background: var(--green); }
+
+    .hint {
+      margin-left: auto;
+      color: var(--ink-dim);
+    }
+
+    /* Copy */
+    .copy {
+      margin-top: 34px;
+      max-width: 520px;
+    }
+
+    .copy h1 {
+      font-family: var(--font-display);
+      font-size: clamp(26px, 5vw, 36px);
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      line-height: 1.12;
+    }
+
+    .copy p {
+      margin-top: 12px;
+      color: var(--ink-muted);
+      font-size: 15.5px;
+      line-height: 1.6;
+    }
+
+    .path {
+      display: inline-block;
+      max-width: 100%;
+      margin-top: 16px;
+      padding: 6px 12px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      background: var(--surface-low);
+      border: 1px solid var(--border);
+      border-radius: var(--r-sm);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      vertical-align: bottom;
+    }
+
+    .path::before {
+      content: '✕ ';
+      color: var(--pink);
+    }
+
+    .actions {
+      margin-top: 22px;
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    @media (max-width: 560px) {
+      .tv {
+        padding: 12px;
+        border-radius: 22px;
+      }
+
+      .hint {
+        display: none;
+      }
+
+      .actions .btn {
+        flex: 1 1 auto;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .roll, .glitch, .glitch::before, .glitch::after, .eq i, .osd .rec b {
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a href="#stage" class="skip-link">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap">
+      <a href="/" class="brand" aria-label="Synq Home">
+        <img src="/logo.png" alt="" class="brand-mark" width="30" height="30">
+        <span>Syn<span class="brand-accent">q</span></span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/#audio" class="nav-link">Audio &amp; Lyrics</a>
+        <a href="/#jam" class="nav-link">Jam Rooms</a>
+        <a href="/#cricket" class="nav-link">Live Scores</a>
+      </nav>
+
+      <div class="nav-right">
+        <span class="beta-note">404 · No Signal</span>
+        <a href="synq://home" class="btn btn-primary btn-sm">Open in Synq</a>
+        <button
+          type="button"
+          class="menu-btn"
+          id="menu-toggle"
+          aria-label="Toggle navigation menu"
+          aria-expanded="false"
+          aria-controls="mobile-drawer"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="mobile-drawer" id="mobile-drawer" aria-hidden="true">
+    <div class="mobile-drawer-links">
+      <a href="/" class="mobile-drawer-link"><span>Synq Home</span><span>00</span></a>
+      <a href="/#audio" class="mobile-drawer-link"><span>Audio &amp; Lyrics</span><span>01</span></a>
+      <a href="/#jam" class="mobile-drawer-link"><span>Jam Rooms</span><span>02</span></a>
+      <a href="/#cricket" class="mobile-drawer-link"><span>Live Scores</span><span>03</span></a>
+    </div>
+    <div class="mobile-drawer-footer">
+      <a href="synq://home" class="btn btn-primary">Open in Synq</a>
+    </div>
+  </div>
+
+  <main class="wrap" id="stage">
+    <div class="set">
+      <!-- Rabbit-ear antenna -->
+      <svg class="antenna" viewBox="0 0 220 90" aria-hidden="true">
+        <line id="earL" class="ear" x1="110" y1="86" x2="110" y2="10" />
+        <line id="earR" class="ear" x1="110" y1="86" x2="110" y2="10" />
+        <circle class="tip" cx="110" cy="10" r="0" />
+        <ellipse class="base" cx="110" cy="88" rx="26" ry="8" />
+      </svg>
+
+      <div class="tv">
+        <div class="screen" role="img" aria-label="A television showing static and the text 404, no signal">
+          <div class="picture">
+            <img src="/logo.png" alt="">
+            <div class="name">Synq</div>
+            <div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="sub">Music · Live Scores</div>
+            <a class="go" href="/">Take me home →</a>
+          </div>
+          <canvas id="noise" width="200" height="150"></canvas>
+          <div class="roll"></div>
+          <div class="scan"></div>
+          <div class="osd" id="osd">
+            <div class="ch">CH 04</div>
+            <div class="rec"><b></b>NO SIGNAL</div>
+            <div class="center">
+              <div class="glitch" data-t="404">404</div>
+              <div class="label">NO SIGNAL</div>
+            </div>
+            <div class="bar"><span>ANT ░░░░░</span><span>SYNQ-TV</span></div>
+          </div>
+        </div>
+
+        <div class="chin">
+          <div class="speaker" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="led"><b></b><span id="ledText">Searching</span></div>
+          <div class="knobs" aria-hidden="true"><div class="knob"></div><div class="knob"></div></div>
+        </div>
+      </div>
+
+      <!-- Radio dial -->
+      <div class="tuner">
+        <div class="tuner-head">
+          <div class="tuner-head-left">
+            <span class="t">Tuner</span>
+            <button type="button" class="sound-toggle" id="sound-toggle" aria-pressed="true" title="Toggle radio static sound">
+              <span id="sound-label">Audio: On</span>
+            </button>
+          </div>
+          <span class="freq tnum"><span id="freqVal">93.4</span><small>MHz</small></span>
+        </div>
+        <div class="dial" id="dial">
+          <div class="ticks" id="ticks" aria-hidden="true"></div>
+          <div class="nums" aria-hidden="true"><span>88</span><span>92</span><span>96</span><span>100</span><span>104</span><span>108</span></div>
+          <div class="needle" id="needle"></div>
+          <input type="range" id="tune" min="88" max="108" step="0.1" value="93.4" aria-label="Tune the dial to find the Synq signal">
+        </div>
+        <div class="meter">
+          <div class="strength" id="strength" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+          <span id="meterText" aria-live="polite">No carrier</span>
+          <span class="hint">Drag the dial to find the station</span>
+        </div>
+      </div>
+
+      <div class="copy">
+        <h1>This page dropped off the air.</h1>
+        <p>Like a radio stuck between stations, or a TV that lost the score feed mid-over — the link you followed doesn’t lead anywhere. Retune and we’ll get the music and the live scores back on.</p>
+        <span class="path" id="path">/</span>
+        <div class="actions">
+          <a href="/" class="btn btn-primary">Retune to Home</a>
+          <a href="synq://home" class="btn btn-secondary">Open in App</a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <img src="/logo.png" alt="" height="24">
+        <span>© 2026 Synq · Private Android Beta</span>
+      </div>
+      <div class="footer-links">
+        <a href="synq://home" class="footer-link">Open App</a>
+        <a href="/#audio" class="footer-link">Audio Preview</a>
+        <a href="/#jam" class="footer-link">Jam Rooms</a>
+        <a href="/#cricket" class="footer-link">Live Scores</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var menuBtn = document.getElementById('menu-toggle');
+      var drawer = document.getElementById('mobile-drawer');
+      var savedScrollY = 0;
+
+      function setDrawer(open) {
+        if (!menuBtn || !drawer) return;
+        var wasOpen = drawer.classList.contains('open');
+        drawer.classList.toggle('open', open);
+        drawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+        menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+
+        if (open && !wasOpen) {
+          savedScrollY = window.scrollY || window.pageYOffset || 0;
+          document.body.style.top = -savedScrollY + 'px';
+          document.documentElement.classList.add('drawer-open');
+        } else if (!open && wasOpen) {
+          document.documentElement.classList.remove('drawer-open');
+          document.body.style.top = '';
+          window.scrollTo({ top: savedScrollY, behavior: 'instant' });
+        }
+      }
+
+      if (menuBtn && drawer) {
+        menuBtn.addEventListener('click', function () {
+          setDrawer(!drawer.classList.contains('open'));
+        });
+        drawer.querySelectorAll('a').forEach(function (link) {
+          link.addEventListener('click', function () {
+            setDrawer(false);
+          });
+        });
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && drawer.classList.contains('open')) {
+            setDrawer(false);
+            menuBtn.focus();
+          }
+        });
+      }
+
+      var TARGET = 101.1;
+      var WIDTH = 3;
+      var LOCK = 0.3;
+      var MIN = 88, MAX = 108;
+
+      var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      try {
+        document.getElementById('path').textContent = location.pathname + location.search;
+      } catch (e) {}
+
+      var ticks = document.getElementById('ticks');
+      for (var i = 0; i <= 40; i++) {
+        var t = document.createElement('i');
+        if (i % 8 === 0) t.className = 'm';
+        ticks.appendChild(t);
+      }
+
+      var tune = document.getElementById('tune');
+      var needle = document.getElementById('needle');
+      var freqVal = document.getElementById('freqVal');
+      var meterText = document.getElementById('meterText');
+      var ledText = document.getElementById('ledText');
+      var bars = document.querySelectorAll('#strength i');
+      var osd = document.getElementById('osd');
+      var noise = document.getElementById('noise');
+      var picture = document.querySelector('.picture');
+      var stage = document.getElementById('stage');
+      var earL = document.getElementById('earL');
+      var earR = document.getElementById('earR');
+
+      var strength = 0;
+      var locked = false;
+
+      /* ─── FM Static & Carrier Audio Engine (Web Audio API) ─── */
+      var AudioCtx = window.AudioContext || window.webkitAudioContext;
+      var audioCtx = null;
+      var staticGain = null;
+      var carrierGain = null;
+      var carrierOsc = null;
+      var soundMuted = false;
+      var isTuning = false;
+      var idleTimer = null;
+      var soundBtn = document.getElementById('sound-toggle');
+      var soundLabel = document.getElementById('sound-label');
+
+      function ensureAudio() {
+        if (soundMuted || !AudioCtx) return null;
+        if (!audioCtx) {
+          audioCtx = new AudioCtx();
+
+          // 2-second warm analog FM noise loop
+          var len = audioCtx.sampleRate * 2;
+          var buffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+          var data = buffer.getChannelData(0);
+          var lastOut = 0;
+          for (var n = 0; n < len; n++) {
+            var white = Math.random() * 2 - 1;
+            lastOut = (lastOut + 0.14 * white) / 1.14;
+            data[n] = (white * 0.55 + lastOut * 1.1) * 0.55;
+          }
+
+          var src = audioCtx.createBufferSource();
+          src.buffer = buffer;
+          src.loop = true;
+
+          var hp = audioCtx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.value = 260;
+
+          var bp = audioCtx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = 1450;
+          bp.Q.value = 0.65;
+
+          staticGain = audioCtx.createGain();
+          staticGain.gain.value = 0;
+
+          src.connect(hp);
+          hp.connect(bp);
+          bp.connect(staticGain);
+          staticGain.connect(audioCtx.destination);
+          src.start();
+
+          // Subtle heterodyne whistle near carrier
+          carrierOsc = audioCtx.createOscillator();
+          carrierOsc.type = 'sine';
+          carrierOsc.frequency.value = 720;
+          carrierGain = audioCtx.createGain();
+          carrierGain.gain.value = 0;
+          carrierOsc.connect(carrierGain);
+          carrierGain.connect(audioCtx.destination);
+          carrierOsc.start();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(function () {});
+        }
+        return audioCtx;
+      }
+
+      function playLockChime() {
+        if (soundMuted) return;
+        var ac = ensureAudio();
+        if (!ac) return;
+        var now = ac.currentTime;
+        [523.25, 659.25].forEach(function (freq, idx) {
+          var osc = ac.createOscillator();
+          var g = ac.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+          g.gain.setValueAtTime(0.001, now + idx * 0.08);
+          g.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.08 + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0005, now + idx * 0.08 + 0.34);
+          osc.connect(g);
+          g.connect(ac.destination);
+          osc.start(now + idx * 0.08);
+          osc.stop(now + idx * 0.08 + 0.36);
+        });
+      }
+
+      function updateAudioLevels() {
+        if (!audioCtx || !staticGain || !carrierGain || !carrierOsc) return;
+        var now = audioCtx.currentTime;
+        if (soundMuted || !isTuning) {
+          staticGain.gain.setTargetAtTime(0, now, 0.07);
+          carrierGain.gain.setTargetAtTime(0, now, 0.05);
+          return;
+        }
+        var d = Math.abs(parseFloat(tune.value) - TARGET);
+        var noiseAmt = locked ? 0 : Math.max(0.015, (1 - strength) * 0.14);
+        staticGain.gain.setTargetAtTime(noiseAmt, now, 0.04);
+
+        if (!locked && d < 3.5) {
+          var whistleFreq = 180 + d * 240;
+          var whistleVol = (1 - d / 3.5) * 0.025;
+          carrierOsc.frequency.setTargetAtTime(whistleFreq, now, 0.03);
+          carrierGain.gain.setTargetAtTime(whistleVol, now, 0.04);
+        } else {
+          carrierGain.gain.setTargetAtTime(0, now, 0.04);
+        }
+      }
+
+      function pokeTuningAudio() {
+        if (soundMuted) return;
+        ensureAudio();
+        isTuning = true;
+        updateAudioLevels();
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(function () {
+          isTuning = false;
+          updateAudioLevels();
+        }, 420);
+      }
+
+      if (soundBtn && soundLabel) {
+        soundBtn.addEventListener('click', function () {
+          soundMuted = !soundMuted;
+          soundBtn.classList.toggle('muted', soundMuted);
+          soundBtn.setAttribute('aria-pressed', soundMuted ? 'false' : 'true');
+          soundLabel.textContent = soundMuted ? 'Audio: Off' : 'Audio: On';
+          if (soundMuted) {
+            isTuning = false;
+          } else {
+            pokeTuningAudio();
+          }
+          updateAudioLevels();
+        });
+      }
+
+      function update(fromUser) {
+        var v = parseFloat(tune.value);
+        var d = Math.abs(v - TARGET);
+        strength = Math.max(0, 1 - d / WIDTH);
+        strength = strength * strength;
+        if (d <= LOCK) strength = 1;
+
+        needle.style.left = ((v - MIN) / (MAX - MIN) * 100) + '%';
+        freqVal.textContent = v.toFixed(1);
+
+        var on = Math.round(strength * 5);
+        for (var j = 0; j < bars.length; j++) bars[j].classList.toggle('on', j < on);
+
+        var nowLocked = d <= LOCK;
+        if (nowLocked !== locked) {
+          locked = nowLocked;
+          stage.classList.toggle('locked', locked);
+          if (locked) {
+            if (fromUser) playLockChime();
+            if (navigator.vibrate) { try { navigator.vibrate(20); } catch (e) {} }
+          }
+        }
+
+        meterText.textContent = locked ? 'Signal locked — Synq' :
+          strength > 0.5 ? 'Almost there…' :
+          strength > 0.08 ? 'Faint carrier' : 'No carrier';
+        ledText.textContent = locked ? 'Locked' : 'Searching';
+
+        osd.style.opacity = Math.max(0, 1 - strength * 1.25);
+        noise.style.opacity = Math.max(0, 1 - strength * 1.05);
+        picture.style.filter = 'blur(' + ((1 - strength) * 3).toFixed(2) + 'px)';
+
+        if (fromUser) {
+          pokeTuningAudio();
+        } else {
+          updateAudioLevels();
+        }
+      }
+
+      tune.addEventListener('pointerdown', function () { pokeTuningAudio(); });
+      tune.addEventListener('touchstart', function () { pokeTuningAudio(); }, { passive: true });
+      tune.addEventListener('input', function () { update(true); });
+      tune.addEventListener('pointerup', function () {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(function () {
+          isTuning = false;
+          updateAudioLevels();
+        }, 180);
+      });
+      update(false);
+
+      var ctx = noise.getContext('2d');
+      var W = noise.width, H = noise.height;
+      var img = ctx.createImageData(W, H);
+      var buf = img.data;
+      var last = 0;
+
+      function drawNoise() {
+        for (var k = 0; k < buf.length; k += 4) {
+          var v = (Math.random() * 255) | 0;
+          buf[k] = buf[k + 1] = buf[k + 2] = v;
+          buf[k + 3] = 255;
+        }
+        ctx.putImageData(img, 0, 0);
+      }
+
+      function frame(ts) {
+        if (ts - last > 42) { drawNoise(); last = ts; }
+        var s = ts / 1000, amp = (1 - strength);
+        var wob = Math.sin(s * 3.1) * 7 + Math.sin(s * 7.3) * 3;
+        earL.style.transform = 'rotate(' + (-32 + wob * amp) + 'deg)';
+        earR.style.transform = 'rotate(' + (32 - wob * amp * 0.8) + 'deg)';
+        requestAnimationFrame(frame);
+      }
+
+      drawNoise();
+      if (reduce) {
+        earL.style.transform = 'rotate(-32deg)';
+        earR.style.transform = 'rotate(32deg)';
+      } else {
+        requestAnimationFrame(frame);
+      }
+    })();
+  </script>
+</body>
+</html>

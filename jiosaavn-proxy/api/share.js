@@ -7,39 +7,93 @@ function upgradeImageUrl(url) {
 
 function getThumbnailUrl(url) {
   if (!url) return '';
-  if (url.includes('unsplash.com')) {
-    return url.replace(/w=\d+/, 'w=250').replace(/h=\d+/, 'h=250');
-  }
   return url
     .replace(/([-_/])(?:50x50|150x150|350x350|500x500)\b/g, '$1250x250')
     .replace(/\b(?:50x50|150x150|350x350|500x500)\b/g, '250x250');
 }
 
 export default async function handler(req, res) {
-  let { type = 'track', id = '', title: qTitle, artist: qArtist, img: qImg, songs: qSongs } = req.query;
+  let { type = 'track', id = '', title: qTitle, artist: qArtist, img: qImg, dur: qDur } = req.query;
 
-  // Normalize type
   if (type === 'song') type = 'track';
 
-  let title = qTitle || (type === 'playlist' ? 'Featured Playlist' : (type === 'artist' ? 'Artist Profile' : (type === 'album' ? 'Album Preview' : 'Track Preview')));
-  let artist = qArtist || (type === 'playlist' ? 'Curated Collection' : (type === 'artist' ? 'Verified Artist' : 'Synq'));
+  const allowedTypes = new Set(['track', 'playlist', 'album', 'artist', 'jam']);
+  if (!allowedTypes.has(type)) type = 'track';
+
+  const defaultsByType = {
+    playlist: ['Featured Playlist', 'Curated Collection'],
+    artist: ['Artist Profile', 'Verified Artist'],
+    album: ['Album Preview', 'Synq'],
+    jam: [id ? `Jam Room ${id}` : 'Synq Jam Room', 'Synchronized group listening'],
+    track: ['Track Preview', 'Synq']
+  };
+
+  let [title, artist] = defaultsByType[type];
+  if (qTitle) title = qTitle;
+  if (qArtist) artist = qArtist;
+
   let album = '';
   let year = '';
-  let imageUrl = qImg || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=80';
-  let durationSeconds = 0;
+  let imageUrl = qImg || 'https://21yash.online/logo.png';
+  let durationSeconds = parseInt(qDur || '0', 10) || 0;
   let playlistSongs = [];
   let playlistCount = 0;
   let creator = 'Synq';
+  let jamStatus = 'unknown'; // 'active' | 'ended' | 'invalid' | 'unknown'
+  let jamCode = '';
+  let jamMemberCount = 0;
+  let jamCurrentTrack = null;
 
-  // ─── Server-side metadata resolution from JioSaavn API ───────────
-  if (id) {
+  const apiBaseUrl = process.env.SYNQ_API_BASE_URL || 'https://api.21yash.online/api/v1';
+
+  if (type === 'jam' && id) {
+    jamCode = String(id).trim().toUpperCase();
+    if (!/^[A-Z0-9]{4}$/.test(jamCode)) {
+      jamStatus = 'invalid';
+      title = 'Invalid Jam Code';
+      artist = 'Jam room codes are 4 alphanumeric characters.';
+    } else {
+      title = `Jam Room ${jamCode}`;
+      try {
+        const jamRes = await fetch(`${apiBaseUrl}/jam/${encodeURIComponent(jamCode)}`, {
+          headers: { 'Accept': 'application/json' },
+          signal: AbortSignal.timeout(3500)
+        });
+        if (jamRes.ok) {
+          const jamJson = await jamRes.json();
+          if (jamJson.success && jamJson.data) {
+            if (jamJson.data.active) {
+              jamStatus = 'active';
+              jamMemberCount = Number(jamJson.data.memberCount) || 1;
+              artist = `${jamMemberCount} ${jamMemberCount === 1 ? 'listener' : 'listeners'} · Live now`;
+              if (jamJson.data.currentTrack && jamJson.data.currentTrack.title) {
+                jamCurrentTrack = {
+                  title: cleanEntity(jamJson.data.currentTrack.title),
+                  artist: cleanEntity(jamJson.data.currentTrack.artist || 'Unknown Artist')
+                };
+                if (jamJson.data.currentTrack.imageUrl) {
+                  imageUrl = upgradeImageUrl(jamJson.data.currentTrack.imageUrl);
+                }
+              }
+            } else {
+              jamStatus = 'ended';
+              artist = 'This Jam session has ended or expired.';
+            }
+          }
+        }
+      } catch {
+        // Backend unreachable; fall back cleanly to generic Jam preview
+      }
+    }
+  }
+
+  if (id && type !== 'jam') {
     try {
       if (type === 'playlist') {
         let resolved = false;
 
-        // 1. First attempt to query Synq Backend (which supports custom user playlists & external playlists)
         try {
-          const beRes = await fetch(`https://api.21yash.online/api/v1/music/playlists/${encodeURIComponent(id)}`, {
+          const beRes = await fetch(`${apiBaseUrl}/music/playlists/preview/${encodeURIComponent(id)}`, {
             headers: { 'Accept': 'application/json' },
             signal: AbortSignal.timeout(3500)
           });
@@ -55,7 +109,7 @@ export default async function handler(req, res) {
               }
               const rawSongs = Array.isArray(p.songs) ? p.songs : [];
               playlistCount = p.songCount || rawSongs.length;
-              playlistSongs = rawSongs.slice(0, 30).map(s => ({
+              playlistSongs = rawSongs.map(s => ({
                 id: s.id,
                 title: cleanEntity(s.title || 'Untitled Track'),
                 artist: cleanEntity((s.artists && s.artists[0]?.name) || s.primaryArtists || s.artist || 'Unknown Artist'),
@@ -66,10 +120,9 @@ export default async function handler(req, res) {
             }
           }
         } catch {
-          // Backend fetch failed, will try JioSaavn direct fallback
+          // Backend fetch failed; fall back to JioSaavn
         }
 
-        // 2. Fallback to direct JioSaavn API if not resolved
         if (!resolved) {
           const apiUrl = `https://www.jiosaavn.com/api.php?__call=playlist.getDetails&listid=${encodeURIComponent(id)}&_format=json&cc=in&_marker=0`;
           const response = await fetch(apiUrl, {
@@ -90,7 +143,7 @@ export default async function handler(req, res) {
                 : (Array.isArray(data.list) ? data.list : Object.values(data).filter(v => v && typeof v === 'object' && (v.song || v.title)));
 
               playlistCount = parseInt(data.list_count || rawSongs.length || '0', 10);
-              playlistSongs = rawSongs.slice(0, 30).map(s => ({
+              playlistSongs = rawSongs.map(s => ({
                 id: s.id,
                 title: cleanEntity(s.song || s.title || 'Untitled Track'),
                 artist: cleanEntity(s.primary_artists || s.singers || 'Unknown Artist'),
@@ -117,7 +170,7 @@ export default async function handler(req, res) {
           }
           const rawSongs = Array.isArray(data.songs) ? data.songs : (Array.isArray(data.list) ? data.list : []);
           playlistCount = rawSongs.length;
-          playlistSongs = rawSongs.slice(0, 30).map(s => ({
+          playlistSongs = rawSongs.map(s => ({
             id: s.id,
             title: cleanEntity(s.song || s.title || 'Untitled Track'),
             artist: cleanEntity(s.primary_artists || s.singers || artist),
@@ -140,7 +193,7 @@ export default async function handler(req, res) {
           }
           const rawSongs = (data.topSongs && data.topSongs.songs) ? data.topSongs.songs : (Array.isArray(data.topSongs) ? data.topSongs : []);
           playlistCount = rawSongs.length;
-          playlistSongs = rawSongs.slice(0, 20).map(s => ({
+          playlistSongs = rawSongs.map(s => ({
             id: s.id,
             title: cleanEntity(s.song || s.title || 'Untitled Track'),
             artist: cleanEntity(s.primary_artists || s.singers || title),
@@ -172,40 +225,84 @@ export default async function handler(req, res) {
         }
       }
     } catch {
-      // Fallback cleanly to query params
+      // Fallback cleanly to defaults / query params
     }
   }
 
-  // HTML sanitization for safe output
   const cleanTitle = escapeHtml(title);
   const cleanArtist = escapeHtml(artist);
+  const cleanCreator = escapeHtml(creator);
   const cleanAlbum = escapeHtml(album);
-  const cleanImage = escapeHtml(imageUrl);
+  const cleanYear = escapeHtml(year);
+  const cleanImage = escapeHtml(imageUrl === 'https://21yash.online/logo.png' ? '/logo.png' : imageUrl);
   const cleanThumbnail = escapeHtml(getThumbnailUrl(imageUrl));
-  const cleanId = encodeURIComponent(id || 'sample');
+  const cleanId = encodeURIComponent((type === 'jam' && jamCode ? jamCode : id) || 'sample');
 
   const domain = '21yash.online';
   const canonicalUrl = `https://${domain}/${type}/${cleanId}`;
-  const deepLink = `synq://${type}/${cleanId}`;
+  const deepLink = type === 'jam'
+    ? (jamCode && jamStatus !== 'invalid' && jamStatus !== 'ended' ? `synq://jam/${cleanId}` : 'synq://jam')
+    : `synq://${type}/${cleanId}`;
 
-  // Clean description for social previews
   const metaDescription = type === 'playlist'
-    ? `${playlistCount || (playlistSongs.length || 'Curated')} songs • Playlist by ${creator}`
-    : (type === 'album'
-        ? `${cleanArtist} • Album (${playlistCount || playlistSongs.length} songs)`
-        : (type === 'artist'
-            ? `Listen to ${cleanTitle} on Synq • Verified Artist`
-            : `${cleanArtist} • ${cleanAlbum || 'Song'}`));
+    ? `${playlistCount || playlistSongs.length || 'Curated'} songs · Playlist by ${creator}`
+    : type === 'album'
+      ? `${artist} · Album (${playlistCount || playlistSongs.length} songs)`
+      : type === 'artist'
+        ? `Listen to ${title} on Synq · Verified Artist`
+        : type === 'jam'
+          ? (jamStatus === 'active'
+              ? `${jamMemberCount} listening now${jamCurrentTrack ? ` · Playing ${jamCurrentTrack.title}` : ''}`
+              : jamStatus === 'ended'
+                ? `Jam room ${jamCode} has ended · Start a new Jam on Synq.`
+                : jamStatus === 'invalid'
+                  ? 'Invalid Jam room code · Enter a 4-character code in Synq.'
+                  : `Join Jam room ${jamCode || ''} on Synq for clock-synced group listening.`)
+          : `${artist} · ${album || '320kbps AAC'}`;
+
+  const typeLabel = type === 'playlist'
+    ? 'PLAYLIST'
+    : type === 'artist'
+      ? 'ARTIST'
+      : type === 'album'
+        ? 'ALBUM'
+        : type === 'jam'
+          ? (jamStatus === 'active' ? 'LIVE JAM ROOM' : (jamStatus === 'ended' ? 'JAM ENDED' : (jamStatus === 'invalid' ? 'INVALID CODE' : 'JAM ROOM')))
+          : 'TRACK';
+
+  const subtitleText = type === 'playlist'
+    ? `Curated by ${cleanCreator} · ${playlistCount || playlistSongs.length} songs`
+    : type === 'album'
+      ? `${cleanArtist} · ${cleanYear ? cleanYear + ' · ' : ''}${playlistCount || playlistSongs.length} songs`
+      : type === 'artist'
+        ? `Verified Artist · ${playlistCount || playlistSongs.length} popular tracks`
+        : type === 'jam'
+          ? (jamStatus === 'active' || jamStatus === 'ended' || jamStatus === 'invalid' ? cleanArtist : 'Clock-synced shared queue on Android')
+          : cleanArtist;
+
+  const ctaLabel = type === 'artist'
+    ? 'Open Artist in Synq'
+    : type === 'album'
+      ? 'Open Album in Synq'
+      : type === 'playlist'
+        ? 'Open Playlist in Synq'
+        : type === 'jam'
+          ? (jamStatus === 'ended' || jamStatus === 'invalid' ? 'Open Jam in Synq' : 'Join Jam in Synq')
+          : 'Open Track in Synq';
 
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${cleanTitle} | Synq</title>
   <meta name="description" content="${escapeHtml(metaDescription)}">
+  <meta name="theme-color" content="#141116">
+  <meta name="color-scheme" content="dark">
 
-  <!-- Open Graph -->
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3">
+  <link rel="alternate icon" type="image/png" href="/logo.png?v=3">
+
   <meta property="og:site_name" content="Synq">
   <meta property="og:type" content="${type === 'playlist' ? 'music.playlist' : (type === 'album' ? 'music.album' : (type === 'artist' ? 'profile' : 'music.song'))}">
   <meta property="og:title" content="${cleanTitle}">
@@ -213,471 +310,232 @@ export default async function handler(req, res) {
   <meta property="og:image" content="${cleanThumbnail}">
   <meta property="og:image:width" content="250">
   <meta property="og:image:height" content="250">
-  <meta property="og:image:type" content="image/jpeg">
   <meta property="og:url" content="${canonicalUrl}">
 
-  <!-- Twitter / Discord Horizontal Compact Card -->
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="${cleanTitle}">
   <meta name="twitter:description" content="${escapeHtml(metaDescription)}">
   <meta name="twitter:image" content="${cleanThumbnail}">
 
-  <!-- oEmbed Discovery -->
   <link rel="alternate" type="application/json+oembed" href="https://${domain}/api/oembed?type=${type}&id=${cleanId}" title="${cleanTitle}">
 
-  <!-- Google Fonts: Outfit & Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700&family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/tokens.css">
 
   <style>
-    :root {
-      /* App Theme Tokens directly from FullPlayerSheet.kt */
-      --bg-dark: #131016;
-      --card-bg: #1B1722;
-      --card-surface: #221D2C;
-      --card-border: rgba(255, 255, 255, 0.08);
-      --card-border-hover: rgba(255, 42, 95, 0.35);
-
-      /* Brand Pink Palette (from FullPlayerSheet.kt) */
-      --brand-pink: #FF2A5F;
-      --pink-accent: #FF3366;
-      --pink-light: #FF5E8A;
-      --pink-dark: #E11D48;
-      --pink-glow: rgba(255, 42, 95, 0.35);
-
-      --text-white: #FFFFFF;
-      --text-gray: rgba(255, 255, 255, 0.65);
-      --text-dim: rgba(255, 255, 255, 0.4);
-      --item-hover: rgba(255, 255, 255, 0.06);
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      -webkit-tap-highlight-color: transparent;
-    }
-
-    body {
-      background-color: var(--bg-dark);
-      color: var(--text-white);
-      font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      min-height: 100vh;
+    .share-wrap {
+      width: 100%;
+      max-width: 640px;
+      margin: 0 auto;
+      padding: clamp(24px, 4vw, 44px) var(--gutter) 56px;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: flex-start;
-      padding: 24px 16px 48px;
-      overflow-x: hidden;
-      position: relative;
-      background-image: 
-        radial-gradient(ellipse 65% 50% at 50% -10%, rgba(255, 42, 95, 0.14), transparent),
-        radial-gradient(circle 380px at 85% 35%, rgba(255, 42, 95, 0.08), transparent);
-      background-repeat: no-repeat;
+      gap: 18px;
     }
 
-    /* Ambient Subtle Blur */
-    .ambient-glow {
-      position: fixed;
-      top: 15%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      width: 440px;
-      height: 440px;
-      background: radial-gradient(circle, var(--pink-glow) 0%, rgba(225, 29, 72, 0.08) 50%, transparent 75%);
-      filter: blur(120px);
-      z-index: 0;
-      pointer-events: none;
-    }
-
-    /* Minimal Navbar */
-    .nav-container {
-      width: 100%;
-      max-width: 580px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 20px;
-      z-index: 10;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      text-decoration: none;
-      color: #fff;
-    }
-
-    .brand-logo {
-      width: 36px;
-      height: 36px;
-      border-radius: 11px;
-      background: linear-gradient(135deg, var(--brand-pink), var(--pink-dark));
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 800;
-      font-size: 18px;
-      box-shadow: 0 4px 14px var(--pink-glow);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      color: #fff;
-    }
-
-    .brand-name {
-      font-weight: 800;
-      font-size: 18px;
-      letter-spacing: -0.3px;
-    }
-
-    .brand-name span {
-      color: var(--brand-pink);
-    }
-
-    .nav-app-btn {
-      padding: 7px 16px;
-      border-radius: 18px;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid var(--card-border);
-      color: #fff;
-      font-size: 13px;
-      font-weight: 600;
-      text-decoration: none;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      transition: all 0.2s ease;
-    }
-
-    .nav-app-btn:hover {
-      background: rgba(255, 255, 255, 0.12);
-      border-color: rgba(255, 255, 255, 0.2);
-    }
-
-    /* Player Card */
-    .player-card {
-      width: 100%;
-      max-width: 580px;
-      background: var(--card-bg);
-      border: 1px solid var(--card-border);
-      border-radius: 24px;
-      padding: 24px;
-      z-index: 10;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    .share-card {
+      background: var(--surface-low);
+      border: 1px solid var(--border);
+      border-radius: var(--r-lg);
+      padding: clamp(18px, 3vw, 28px);
       display: flex;
       flex-direction: column;
       gap: 20px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
     }
 
-    /* Horizontal Track Hero */
-    .track-hero {
+    .share-hero {
       display: flex;
       align-items: center;
-      gap: 20px;
+      gap: 18px;
     }
 
-    .hero-art-wrapper {
-      position: relative;
+    .share-art-wrap {
+      width: 120px;
+      height: 120px;
       flex-shrink: 0;
-      width: 130px;
-      height: 130px;
-      border-radius: 18px;
+      border-radius: var(--r-md);
       overflow: hidden;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
-      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: var(--surface);
+      border: 1px solid var(--border);
     }
 
-    .hero-art-wrapper.is-artist {
+    .share-art-wrap.is-artist {
       border-radius: 50%;
     }
 
-    .hero-art {
+    .share-art {
       width: 100%;
       height: 100%;
       object-fit: cover;
-      display: block;
     }
 
-    .hero-meta {
+    .share-art.is-fallback {
+      object-fit: contain;
+      padding: 18px;
+    }
+
+    .share-meta {
       flex: 1;
       min-width: 0;
       display: flex;
       flex-direction: column;
-      justify-content: center;
+      gap: 6px;
     }
 
-    .type-pill {
+    .type-stamp {
+      font-family: var(--font-mono);
       font-size: 11px;
-      font-weight: 700;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: var(--pink-glow);
       text-transform: uppercase;
-      letter-spacing: 1px;
-      color: var(--brand-pink);
-      margin-bottom: 4px;
     }
 
-    .track-title {
-      font-size: 21px;
-      font-weight: 800;
-      color: #fff;
-      line-height: 1.25;
-      margin-bottom: 4px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+    .share-title {
+      font-family: var(--font-display);
+      font-size: clamp(1.35rem, 3vw, 1.75rem);
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.18;
+      color: var(--ink);
+      overflow-wrap: anywhere;
     }
 
-    .track-artist {
+    .share-sub {
       font-size: 14px;
-      color: var(--text-gray);
-      font-weight: 500;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      margin-bottom: 8px;
+      color: var(--ink-muted);
+      overflow-wrap: anywhere;
     }
 
-    .meta-tags {
+    .share-tags {
       display: flex;
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
+      margin-top: 4px;
     }
 
-    .preview-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
+    .tag-pill {
+      font-family: var(--font-mono);
       font-size: 11px;
-      font-weight: 700;
       padding: 3px 8px;
-      border-radius: 8px;
-      background: rgba(255, 42, 95, 0.14);
-      color: var(--pink-light);
-      border: 1px solid rgba(255, 42, 95, 0.28);
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
+      border-radius: var(--r-xs);
+      background: var(--pink-tint);
+      border: 1px solid var(--pink-border);
+      color: var(--pink-glow);
     }
 
-    .meta-info-tag {
-      font-size: 12px;
-      color: var(--text-dim);
+    .tag-plain {
+      font-size: 12.5px;
+      color: var(--ink-dim);
     }
 
-    /* Scrubber / Progress Visualizer (Static representation pointing to App) */
-    .scrubber-section {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      cursor: pointer;
-    }
-
-    .progress-bar {
-      width: 100%;
-      height: 6px;
-      background: rgba(255, 255, 255, 0.1);
-      border-radius: 4px;
-      overflow: hidden;
-    }
-
-    .progress-fill {
-      height: 100%;
-      width: 45%;
-      background: linear-gradient(90deg, var(--brand-pink), var(--pink-light));
-      border-radius: 4px;
-    }
-
-    .time-row {
-      display: flex;
-      justify-content: space-between;
-      font-size: 12px;
-      color: var(--text-dim);
-      font-family: 'Inter', sans-serif;
-    }
-
-    /* Controls & Equalizer Row */
-    .controls-row {
+    .preview-strip {
+      padding: 12px 14px;
+      border-radius: var(--r-md);
+      background: var(--surface);
+      border: 1px solid var(--border-subtle);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding-top: 2px;
-    }
-
-    .left-controls {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-    }
-
-    /* Big Pink Play Button modeled after FullPlayerSheet.kt */
-    .play-btn {
-      width: 52px;
-      height: 52px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, var(--brand-pink) 0%, var(--pink-light) 50%, var(--pink-dark) 100%);
-      border: none;
-      color: #fff;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      box-shadow: 0 6px 20px var(--pink-glow);
-      transition: transform 0.18s ease, box-shadow 0.18s ease;
-    }
-
-    .play-btn:hover {
-      transform: scale(1.06);
-      box-shadow: 0 10px 26px rgba(255, 42, 95, 0.6);
-    }
-
-    .play-btn:active {
-      transform: scale(0.96);
-    }
-
-    .play-btn svg {
-      width: 24px;
-      height: 24px;
-      fill: currentColor;
-      margin-left: 2px;
-    }
-
-    /* Animated Equalizer */
-    .eq-bars {
-      display: flex;
-      align-items: flex-end;
-      gap: 3px;
-      height: 20px;
-    }
-
-    .eq-bar {
-      width: 3.5px;
-      background: var(--brand-pink);
-      border-radius: 2px;
-      height: 4px;
-      animation: eqDance 0.8s ease-in-out infinite alternate;
-    }
-
-    .eq-bar:nth-child(1) { height: 6px; animation-duration: 0.38s; }
-    .eq-bar:nth-child(2) { height: 16px; animation-duration: 0.5s; }
-    .eq-bar:nth-child(3) { height: 10px; animation-duration: 0.3s; }
-    .eq-bar:nth-child(4) { height: 18px; animation-duration: 0.42s; }
-
-    @keyframes eqDance {
-      0% { height: 4px; }
-      100% { height: 20px; }
-    }
-
-    .app-only-pill {
-      font-size: 12px;
-      color: var(--text-gray);
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    /* CTA Buttons */
-    .cta-row {
-      display: flex;
       gap: 12px;
+      flex-wrap: wrap;
     }
 
-    .btn-open-app {
-      flex: 1;
-      padding: 13px 20px;
-      border-radius: 14px;
-      background: linear-gradient(135deg, var(--brand-pink) 0%, var(--pink-light) 50%, var(--pink-dark) 100%);
-      border: none;
-      color: #fff;
-      font-size: 15px;
-      font-weight: 700;
-      text-decoration: none;
+    .preview-strip-left {
       display: flex;
       align-items: center;
-      justify-content: center;
-      gap: 8px;
-      box-shadow: 0 6px 20px var(--pink-glow);
-      cursor: pointer;
-      transition: all 0.2s ease;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--ink-muted);
     }
 
-    .btn-open-app:hover {
-      box-shadow: 0 10px 28px rgba(255, 42, 95, 0.6);
-      transform: translateY(-2px);
-    }
-
-    .btn-share {
-      padding: 13px 18px;
-      border-radius: 14px;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid var(--card-border);
-      color: #fff;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
+    .share-actions {
       display: flex;
       align-items: center;
-      justify-content: center;
-      gap: 8px;
-      transition: all 0.2s ease;
+      gap: 10px;
+      flex-wrap: nowrap;
     }
 
-    .btn-share:hover {
-      background: rgba(255, 255, 255, 0.14);
+    .share-actions .btn-primary {
+      flex: 1 1 auto;
+      min-width: 0;
     }
 
-    /* Playlist Tracklist */
-    .tracklist-container {
-      margin-top: 10px;
-      border-top: 1px solid var(--card-border);
+    .share-icon-btn {
+      width: 44px;
+      min-width: 44px;
+      padding: 0;
+      flex-shrink: 0;
+    }
+
+    .tracklist {
+      border-top: 1px solid var(--border-subtle);
       padding-top: 16px;
       display: flex;
       flex-direction: column;
       gap: 4px;
     }
 
-    .tracklist-header {
-      font-size: 12px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.8px;
-      color: var(--text-dim);
-      padding: 4px 10px;
-      margin-bottom: 4px;
+    .tracklist-head {
       display: flex;
       justify-content: space-between;
+      padding: 0 10px 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-dim);
     }
 
     .track-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 12px;
-      border-radius: 12px;
-      transition: background 0.15s ease;
-      cursor: pointer;
-      text-decoration: none;
-      color: inherit;
+      gap: 12px;
+      min-height: 48px;
+      padding: 8px 10px;
+      border-radius: var(--r-sm);
+      transition: background-color 0.14s var(--ease);
     }
 
     .track-row:hover {
-      background: var(--item-hover);
+      background: var(--surface-high);
     }
 
-    .track-left {
+    .track-row-left {
       display: flex;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
       min-width: 0;
       flex: 1;
     }
 
     .track-num {
       width: 22px;
-      font-size: 13px;
-      color: var(--text-dim);
-      font-weight: 700;
-      text-align: center;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-dim);
       flex-shrink: 0;
+      text-align: center;
+    }
+
+    .track-thumb {
+      width: 40px;
+      height: 40px;
+      border-radius: var(--r-xs);
+      object-fit: cover;
+      background: var(--surface);
+      border: 1px solid var(--border-subtle);
+      flex-shrink: 0;
+    }
+
+    .track-thumb.is-fallback {
+      object-fit: contain;
+      padding: 6px;
     }
 
     .track-text {
@@ -688,259 +546,216 @@ export default async function handler(req, res) {
     .row-title {
       font-size: 14px;
       font-weight: 600;
-      color: #fff;
+      color: var(--ink);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
     .row-artist {
-      font-size: 12px;
-      color: var(--text-gray);
+      font-size: 12.5px;
+      color: var(--ink-muted);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
-    .track-duration {
+    .row-dur {
+      font-family: var(--font-mono);
       font-size: 12px;
-      color: var(--text-dim);
-      font-family: 'Inter', sans-serif;
-      margin-left: 12px;
+      color: var(--ink-dim);
       flex-shrink: 0;
     }
 
-    /* Footer Cricket Teaser */
-    .cricket-footer {
+    .tracklist-items {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .tracklist-items:not(.expanded) .track-row:nth-child(n+11) {
+      display: none;
+    }
+
+    .tracklist-items.expanded {
+      max-height: 440px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .tracklist-items.expanded::-webkit-scrollbar {
+      width: 4px;
+    }
+
+    .tracklist-items.expanded::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 4px;
+    }
+
+    .tracklist-more {
+      margin-top: 8px;
       width: 100%;
-      max-width: 580px;
-      margin-top: 18px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--card-border);
-      border-radius: 18px;
-      padding: 14px 18px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      z-index: 10;
     }
 
-    .cricket-footer-text {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      font-size: 13px;
-      color: var(--text-gray);
-    }
-
-    .cricket-footer-text strong {
-      color: #fff;
-    }
-
-    /* Toast */
-    #toast {
-      position: fixed;
-      bottom: 24px;
-      left: 50%;
-      transform: translateX(-50%) translateY(80px);
-      background: #231E2C;
-      color: #fff;
-      padding: 10px 22px;
-      border-radius: 100px;
-      font-size: 13px;
-      font-weight: 600;
-      border: 1px solid rgba(255, 42, 95, 0.35);
-      box-shadow: 0 10px 30px rgba(0,0,0,0.7);
-      transition: transform 0.25s ease;
-      z-index: 100;
-      pointer-events: none;
-    }
-
-    #toast.show {
-      transform: translateX(-50%) translateY(0);
-    }
-
-    @media (max-width: 480px) {
-      .hero-art-wrapper {
-        width: 100px;
-        height: 100px;
+    @media (max-width: 560px) {
+      .share-hero {
+        flex-direction: column;
+        align-items: flex-start;
       }
-      .track-title {
-        font-size: 18px;
-      }
-      .player-card {
-        padding: 18px;
+
+      .share-art-wrap {
+        width: 96px;
+        height: 96px;
       }
     }
   </style>
 </head>
 <body>
-  <div class="ambient-glow"></div>
+  <a href="#main-content" class="skip-link">Skip to content</a>
 
-  <!-- Minimal Brand Header -->
-  <header class="nav-container">
-    <a href="/" class="brand">
-      <div class="brand-logo">S</div>
-      <div class="brand-name">Synq</div>
-    </a>
-    <a href="${deepLink}" class="nav-app-btn" id="nav-btn">
-      <span>Open App</span>
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-    </a>
+  <header class="site-header">
+    <div class="wrap">
+      <a href="/" class="brand" aria-label="Synq Home">
+        <img src="/logo.png" alt="" class="brand-mark" width="30" height="30">
+        <span>Syn<span class="brand-accent">q</span></span>
+      </a>
+      <div class="nav-right">
+        <span class="beta-note">Private Android Beta</span>
+        <a href="${deepLink}" class="btn btn-primary btn-sm" style="display:inline-flex;">Open App</a>
+      </div>
+    </div>
   </header>
 
-  <!-- Player Preview Card (No Web Audio - Directs to App) -->
-  <main class="player-card">
-    <div class="track-hero">
-      <div class="hero-art-wrapper ${type === 'artist' ? 'is-artist' : ''}">
-        <img src="${cleanImage}" alt="${cleanTitle}" class="hero-art" onerror="this.src='https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500'">
-      </div>
-
-      <div class="hero-meta">
-        <div class="type-pill">${type === 'playlist' ? 'PLAYLIST' : (type === 'artist' ? 'ARTIST' : (type === 'album' ? 'ALBUM' : 'SONG'))}</div>
-        <h1 class="track-title" title="${cleanTitle}">${cleanTitle}</h1>
-        <div class="track-artist">${type === 'playlist' ? `Curated by ${creator} • ${playlistCount || playlistSongs.length} songs` : (type === 'album' ? `${cleanArtist} • ${year ? year + ' • ' : ''}${playlistCount || playlistSongs.length} songs` : (type === 'artist' ? `Verified Artist • ${playlistCount || playlistSongs.length} popular tracks` : cleanArtist))}</div>
-        <div class="meta-tags">
-          <span class="preview-pill">320 KBPS LOSSLESS</span>
-          ${cleanAlbum && type !== 'playlist' && type !== 'artist' ? `<span class="meta-info-tag">${cleanAlbum}${year ? ' • ' + year : ''}</span>` : ''}
-        </div>
-      </div>
-    </div>
-
-    <!-- Scrubber Row (Metadata representation) -->
-    <div class="scrubber-section" onclick="triggerAppAction()">
-      <div class="progress-bar">
-        <div class="progress-fill"></div>
-      </div>
-      <div class="time-row">
-        <span>0:00</span>
-        <span>${durationSeconds > 0 ? formatDuration(durationSeconds) : '4:15'}</span>
-      </div>
-    </div>
-
-    <!-- Controls Row -->
-    <div class="controls-row">
-      <div class="left-controls">
-        <button class="play-btn" id="play-pause-btn" onclick="triggerAppAction()" aria-label="Listen in App">
-          <svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
-        </button>
-
-        <div class="eq-bars">
-          <div class="eq-bar"></div>
-          <div class="eq-bar"></div>
-          <div class="eq-bar"></div>
-          <div class="eq-bar"></div>
+  <main id="main-content" class="share-wrap">
+    <article class="share-card">
+      <div class="share-hero">
+        <div class="share-art-wrap ${type === 'artist' ? 'is-artist' : ''}">
+          <img src="${cleanImage}" alt="${cleanTitle}" class="share-art${cleanImage === '/logo.png' ? ' is-fallback' : ''}" onerror="this.classList.add('is-fallback');this.src='/logo.png'">
         </div>
 
-        <span class="app-only-pill">Lossless audio in app</span>
-      </div>
-
-      <button class="btn-share" id="share-btn" aria-label="Share">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
-        <span>Share</span>
-      </button>
-    </div>
-
-    <!-- Track List (Playlist / Album / Artist) -->
-    ${playlistSongs.length > 0 ? `
-    <div class="tracklist-container">
-      <div class="tracklist-header">
-        <span>${type === 'artist' ? 'Popular Tracks' : (type === 'album' ? 'Album Tracks' : 'Tracklist')} (${playlistSongs.length} Tracks)</span>
-        <span>Duration</span>
-      </div>
-      ${playlistSongs.map((song, i) => `
-        <div class="track-row" onclick="triggerSongDeepLink('${escapeHtml(song.id)}')">
-          <div class="track-left">
-            <span class="track-num">${i + 1}</span>
-            <div class="track-text">
-              <div class="row-title">${song.title}</div>
-              <div class="row-artist">${song.artist}</div>
-            </div>
+        <div class="share-meta">
+          <div class="type-stamp">${typeLabel}</div>
+          <h1 class="share-title">${cleanTitle}</h1>
+          <div class="share-sub">${subtitleText}</div>
+          <div class="share-tags">
+            ${type === 'jam'
+              ? `<span class="tag-pill" style="${jamStatus === 'active' ? 'background:var(--green-tint);border-color:var(--green-border);color:var(--green);' : (jamStatus === 'ended' || jamStatus === 'invalid' ? 'background:var(--red-tint);border-color:var(--red-border);color:var(--red);' : '')}">${jamStatus === 'active' ? 'LIVE SESSION' : (jamStatus === 'ended' ? 'ENDED' : (jamStatus === 'invalid' ? 'INVALID' : '320 KBPS AAC'))}</span>`
+              : '<span class="tag-pill">320 KBPS AAC</span>'}
+            ${cleanAlbum && type !== 'playlist' && type !== 'artist' && type !== 'jam' ? `<span class="tag-plain">${cleanAlbum}${cleanYear ? ' · ' + cleanYear : ''}</span>` : ''}
+            ${durationSeconds > 0 ? `<span class="tag-plain tnum">${formatDuration(durationSeconds)}</span>` : ''}
           </div>
-          <span class="track-duration">${formatDuration(song.duration)}</span>
         </div>
-      `).join('')}
-    </div>
-    ` : ''}
+      </div>
 
-    <!-- Call to Action -->
-    <div class="cta-row">
-      <a href="${deepLink}" class="btn-open-app" id="open-app-btn">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14.5v-9l6 4.5-6 4.5z"/></svg>
-        <span>${type === 'artist' ? 'Open Artist in Synq' : (type === 'album' ? 'Open Album in Synq' : (type === 'playlist' ? 'Open Playlist in Synq' : 'Listen in Synq App'))}</span>
-      </a>
-    </div>
+      <div class="preview-strip">
+        <div class="preview-strip-left">
+          <span class="eyebrow-dot${type === 'jam' && jamStatus === 'active' ? ' green' : ''}"></span>
+          <span>${type === 'jam' && jamCurrentTrack
+            ? `Now playing: <strong style="color:var(--ink);">${escapeHtml(jamCurrentTrack.title)}</strong> — ${escapeHtml(jamCurrentTrack.artist)}`
+            : (type === 'jam' && jamStatus === 'ended'
+                ? 'This room is no longer active. Open Synq to start a fresh Jam.'
+                : (type === 'jam' && jamStatus === 'invalid'
+                    ? 'Check the 4-character invite code and try again in Synq.'
+                    : 'Shared link preview · Playback runs natively in Synq for Android.'))}</span>
+        </div>
+      </div>
+
+      <div class="share-actions">
+        <a href="${deepLink}" class="btn btn-primary">${ctaLabel}</a>
+        <button type="button" class="btn btn-secondary share-icon-btn" id="share-btn" aria-label="Share" title="Share">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="18" cy="5" r="3"></circle>
+            <circle cx="6" cy="12" r="3"></circle>
+            <circle cx="18" cy="19" r="3"></circle>
+            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+          </svg>
+        </button>
+      </div>
+
+      ${playlistSongs.length > 0 ? `
+      <div class="tracklist">
+        <div class="tracklist-head">
+          <span>${type === 'artist' ? 'Popular Tracks' : (type === 'album' ? 'Album Tracks' : 'Tracklist')} (${playlistSongs.length})</span>
+          <span>Time</span>
+        </div>
+        <div class="tracklist-items" id="tracklist-items">
+          ${playlistSongs.map((song, i) => `
+            <a class="track-row" href="${escapeHtml(buildTrackPreviewHref(song))}">
+              <div class="track-row-left">
+                ${(type === 'artist' || type === 'playlist')
+                  ? `<img src="${escapeHtml(song.image || '/logo.png')}" alt="" class="track-thumb${song.image ? '' : ' is-fallback'}" loading="lazy" width="40" height="40" onerror="this.classList.add('is-fallback');this.src='/logo.png'">`
+                  : `<span class="track-num">${i + 1}</span>`}
+                <div class="track-text">
+                  <div class="row-title">${escapeHtml(song.title)}</div>
+                  <div class="row-artist">${escapeHtml(song.artist)}</div>
+                </div>
+              </div>
+              <span class="row-dur">${formatDuration(song.duration)}</span>
+            </a>
+          `).join('')}
+        </div>
+        ${playlistSongs.length > 10 ? `
+          <button type="button" class="btn btn-secondary btn-sm tracklist-more" id="tracklist-more" aria-expanded="false">
+            See all ${playlistSongs.length} tracks
+          </button>
+        ` : ''}
+      </div>
+      ` : ''}
+    </article>
   </main>
 
-  <!-- Cricket + Music Teaser Pill -->
-  <aside class="cricket-footer">
-    <div class="cricket-footer-text">
-      <span>🏏</span>
-      <div>
-        <strong>Dual Engine Experience</strong>
-        <div style="font-size: 11px; color: var(--text-dim);">Live ball-by-ball cricket scores synced with high-fi music</div>
-      </div>
-    </div>
-    <a href="synq://sports" style="color: var(--brand-pink); text-decoration: none; font-size: 12px; font-weight: 700;">View Live →</a>
-  </aside>
-
-  <div id="toast">Link copied to clipboard!</div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
-    const deepLink = "${deepLink}";
-    const canonicalUrl = "${canonicalUrl}";
-    const shareBtn = document.getElementById('share-btn');
-    const toast = document.getElementById('toast');
+    (function () {
+      const canonicalUrl = ${JSON.stringify(canonicalUrl).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')};
+      const shareTitle = ${JSON.stringify(title).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')};
+      const shareBtn = document.getElementById('share-btn');
+      const tracklistItems = document.getElementById('tracklist-items');
+      const tracklistMore = document.getElementById('tracklist-more');
+      const toast = document.getElementById('toast');
+      let toastTimer = null;
 
-    function showToast(msg) {
-      toast.innerText = msg;
-      toast.classList.add('show');
-      setTimeout(() => toast.classList.remove('show'), 2400);
-    }
-
-    function triggerAppAction() {
-      showToast('Opening in Synq App...');
-      window.location.href = deepLink;
-    }
-
-    function triggerSongDeepLink(songId) {
-      if (songId) {
-        window.location.href = "synq://track/" + songId;
-      } else {
-        triggerAppAction();
-      }
-    }
-
-    shareBtn.addEventListener('click', () => {
-      if (navigator.share) {
-        navigator.share({
-          title: "${cleanTitle}",
-          text: "Listen to ${cleanTitle} on Synq",
-          url: canonicalUrl
-        }).catch(() => {});
-      } else {
-        navigator.clipboard.writeText(canonicalUrl).then(() => {
-          showToast('Share link copied!');
-        }).catch(() => {
-          showToast('Could not copy link');
+      if (tracklistItems && tracklistMore) {
+        const totalTracks = tracklistItems.querySelectorAll('.track-row').length;
+        tracklistMore.addEventListener('click', () => {
+          const expanded = tracklistItems.classList.toggle('expanded');
+          tracklistMore.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+          tracklistMore.textContent = expanded ? 'Show less' : 'See all ' + totalTracks + ' tracks';
         });
       }
-    });
 
-    // On Android devices, attempt opening app directly
-    const isAndroid = /Android/i.test(navigator.userAgent);
-    if (isAndroid) {
-      setTimeout(() => {
-        window.location.href = deepLink;
-      }, 700);
-    }
+      function showToast(msg) {
+        if (!toast) return;
+        toast.textContent = msg;
+        toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('show'), 2400);
+      }
+
+      if (shareBtn) {
+        shareBtn.addEventListener('click', () => {
+          if (navigator.share) {
+            navigator.share({
+              title: shareTitle,
+              text: 'Open ' + shareTitle + ' in Synq',
+              url: canonicalUrl
+            }).catch(() => {});
+          } else if (navigator.clipboard) {
+            navigator.clipboard.writeText(canonicalUrl)
+              .then(() => showToast('Share link copied'))
+              .catch(() => showToast('Could not copy link'));
+          }
+        });
+      }
+    })();
   </script>
 </body>
 </html>`;
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', 's-maxage=86400, stale-while-revalidate');
+  res.setHeader('Cache-Control', type === 'jam' ? 'no-store' : 's-maxage=86400, stale-while-revalidate');
   res.status(200).send(html);
 }
 
@@ -962,6 +777,16 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function buildTrackPreviewHref(song) {
+  const params = new URLSearchParams();
+  if (song.title) params.set('title', song.title);
+  if (song.artist) params.set('artist', song.artist);
+  if (song.image) params.set('img', song.image);
+  if (song.duration > 0) params.set('dur', String(song.duration));
+  const base = song.id ? `/track/${encodeURIComponent(song.id)}` : '/track';
+  return `${base}?${params.toString()}`;
 }
 
 function formatDuration(totalSeconds) {

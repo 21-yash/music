@@ -7,9 +7,6 @@ function upgradeImageUrl(url) {
 
 function getThumbnailUrl(url) {
   if (!url) return '';
-  if (url.includes('unsplash.com')) {
-    return url.replace(/w=\d+/, 'w=250').replace(/h=\d+/, 'h=250');
-  }
   return url
     .replace(/([-_/])(?:50x50|150x150|350x350|500x500)\b/g, '$1250x250')
     .replace(/\b(?:50x50|150x150|350x350|500x500)\b/g, '250x250');
@@ -18,25 +15,34 @@ function getThumbnailUrl(url) {
 export default async function handler(req, res) {
   let { type = 'track', id = '', url = '' } = req.query;
 
-  // Extract type & id from url parameter if passed (e.g. oembed standard: ?url=https://21yash.online/track/xyz)
   if (url) {
-    const match = url.match(/\/(track|playlist|song)\/([a-zA-Z0-9_-]+)/i);
+    const match = url.match(/\/(track|playlist|song|album|artist|jam)\/([a-zA-Z0-9_-]+)/i);
     if (match) {
-      type = match[1] === 'song' ? 'track' : match[1];
+      type = match[1].toLowerCase() === 'song' ? 'track' : match[1].toLowerCase();
       id = match[2];
     }
   }
 
-  let title = type === 'playlist' ? 'Featured Playlist' : 'Track Preview';
+  let title = type === 'playlist'
+    ? 'Featured Playlist'
+    : type === 'album'
+      ? 'Album Preview'
+      : type === 'artist'
+        ? 'Artist Profile'
+        : type === 'jam'
+          ? (id ? `Jam Room ${id}` : 'Synq Jam Room')
+          : 'Track Preview';
   let author = type === 'playlist' ? 'Synq Playlist' : 'Synq';
-  let imageUrl = 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&auto=format&fit=crop&q=80';
+  let imageUrl = 'https://21yash.online/logo.png';
 
-  if (id) {
+  const apiBaseUrl = process.env.SYNQ_API_BASE_URL || 'https://api.21yash.online/api/v1';
+
+  if (id && type !== 'jam') {
     try {
       if (type === 'playlist') {
         let resolved = false;
         try {
-          const beRes = await fetch(`https://api.21yash.online/api/v1/music/playlists/${encodeURIComponent(id)}`, {
+          const beRes = await fetch(`${apiBaseUrl}/music/playlists/preview/${encodeURIComponent(id)}`, {
             headers: { 'Accept': 'application/json' },
             signal: AbortSignal.timeout(3500)
           });
@@ -45,7 +51,7 @@ export default async function handler(req, res) {
             if (beJson.success && beJson.data && (beJson.data.title || (beJson.data.songs && beJson.data.songs.length > 0))) {
               title = beJson.data.title || title;
               const count = beJson.data.songCount || (Array.isArray(beJson.data.songs) ? beJson.data.songs.length : 'Multiple');
-              author = `Playlist • ${count} songs`;
+              author = `Playlist · ${count} songs`;
               if (beJson.data.imageUrl) {
                 imageUrl = upgradeImageUrl(beJson.data.imageUrl);
               }
@@ -65,11 +71,39 @@ export default async function handler(req, res) {
             if (data && (data.listname || data.title)) {
               title = data.listname || data.title || title;
               const count = data.list_count || (Array.isArray(data.songs) ? data.songs.length : 'Multiple');
-              author = `Playlist • ${count} songs`;
+              author = `Playlist · ${count} songs`;
               if (data.image) {
                 imageUrl = upgradeImageUrl(data.image);
               }
             }
+          }
+        }
+      } else if (type === 'album') {
+        const apiUrl = `https://www.jiosaavn.com/api.php?__call=content.getAlbumDetails&albumid=${encodeURIComponent(id)}&_format=json`;
+        const response = await fetch(apiUrl, {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(3500)
+        });
+        if (response.ok) {
+          const data = await response.json();
+          title = data.title || data.name || title;
+          author = data.primary_artists || data.subtitle || author;
+          if (data.image) {
+            imageUrl = upgradeImageUrl(data.image);
+          }
+        }
+      } else if (type === 'artist') {
+        const apiUrl = `https://www.jiosaavn.com/api.php?__call=artist.getArtistPageDetails&artistId=${encodeURIComponent(id)}&n_song=5&_format=json`;
+        const response = await fetch(apiUrl, {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(3500)
+        });
+        if (response.ok) {
+          const data = await response.json();
+          title = data.name || title;
+          author = 'Verified Artist';
+          if (data.image) {
+            imageUrl = upgradeImageUrl(data.image);
           }
         }
       } else {
@@ -95,7 +129,6 @@ export default async function handler(req, res) {
     }
   }
 
-  // Clean strings from HTML entities
   title = cleanEntity(title);
   author = cleanEntity(author);
 
@@ -107,7 +140,8 @@ export default async function handler(req, res) {
     type: 'link',
     provider_name: 'Synq',
     provider_url: 'https://21yash.online',
-    title: title,
+    title,
+    author_name: author,
     thumbnail_url: getThumbnailUrl(imageUrl),
     thumbnail_width: 250,
     thumbnail_height: 250
