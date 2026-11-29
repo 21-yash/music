@@ -89,6 +89,34 @@ export async function getPlaylist(req: Request, res: Response, next: NextFunctio
   }
 }
 
+export async function getPlaylistPreview(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const id = req.params.id as string;
+    const playlist = await musicService.getPlaylist(id);
+
+    if (!playlist) {
+      throw new NotFoundError('Playlist');
+    }
+
+    sendSuccess(res, {
+      id: playlist.id,
+      title: playlist.title,
+      description: playlist.description,
+      imageUrl: playlist.imageUrl,
+      songCount: playlist.songCount,
+      songs: (playlist.songs || []).map((s) => ({
+        id: s.id,
+        title: s.title,
+        artists: s.artists,
+        duration: s.duration,
+        imageUrl: s.imageUrl,
+      })),
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function getTrending(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const provider = req.query.provider as string | undefined;

@@ -8,7 +8,10 @@ import { searchSchema, idParamSchema, streamSchema } from './schemas/musicSchema
 
 const router = Router();
 
-// All music routes require valid API key and authenticated session
+/** Public playlist preview for shared web links */
+router.get('/playlists/preview/:id', musicLimiter, validate({ params: idParamSchema }), musicController.getPlaylistPreview);
+
+// All remaining music routes require valid API key and authenticated session
 router.use(requireApiKey, authenticate);
 
 /** Search songs, albums, artists */

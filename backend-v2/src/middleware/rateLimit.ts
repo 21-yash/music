@@ -160,6 +160,13 @@ export const sportsLimiter = createLazyLimiter({
   keyPrefix: 'sports',
 });
 
+/** Public Jam room preview: 60 req / 1 min per IP */
+export const jamPreviewLimiter = createLazyLimiter({
+  windowMs: 60 * 1000,
+  limit: 60,
+  keyPrefix: 'jam_preview',
+});
+
 /** Auth login (per IP + account): 10 req / 15 min, skip successful logins */
 export const loginLimiter = createLazyLimiter({
   windowMs: 15 * 60 * 1000,
