@@ -28,7 +28,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -109,39 +112,6 @@ fun MusicScreen(
     val outlineVariantColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
 
     var isTopPlaylistsExpanded by rememberSaveable { mutableStateOf(false) }
-
-    val mockFeatured = remember {
-        listOf(
-            AlbumRef(id = "mock_1", title = "Making Memories", imageUrl = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=400&q=80"),
-            AlbumRef(id = "mock_2", title = "Late Night Chill Vibes", imageUrl = "https://images.unsplash.com/photo-1516280440502-861111617266?w=400&q=80")
-        )
-    }
-
-    val fallbackPlaylists = remember {
-        listOf(
-            PlaylistRef(id = "fb_1", title = "Top JioSaavn Hindi", imageUrl = "https://c.saavncdn.com/editorial/TopJioSaavnHindi_20240322135008.jpg"),
-            PlaylistRef(id = "fb_2", title = "Punjabi Hits", imageUrl = "https://c.saavncdn.com/editorial/PunjabiHits_20240322135008.jpg"),
-            PlaylistRef(id = "fb_3", title = "Romance Forever", imageUrl = "https://c.saavncdn.com/editorial/BestOfRomanceHindi_20260901103522_500x500.jpg"),
-            PlaylistRef(id = "fb_4", title = "Retro Classics", imageUrl = "https://c.saavncdn.com/editorial/BestOfRetroHindi_20230913103522_500x500.jpg")
-        ).chunked(2)
-    }
-
-    val mockBestOf = remember {
-        listOf(
-            PlaylistRef(id = "mo_1", title = "Best of Romance", imageUrl = "https://c.saavncdn.com/editorial/BestOfRomanceHindi_20260901103522_500x500.jpg"),
-            PlaylistRef(id = "mo_2", title = "Best of Retro", imageUrl = "https://c.saavncdn.com/editorial/BestOfRetroHindi_20230913103522_500x500.jpg"),
-            PlaylistRef(id = "mo_3", title = "Best of 2000s", imageUrl = "https://c.saavncdn.com/editorial/BestOf2000sHindi_20230913103522_500x500.jpg")
-        )
-    }
-
-    val fallbackArtists = remember {
-        listOf(
-            Pair("Arijit Singh", "https://c.saavncdn.com/artists/Arijit_Singh_004_20241118063717_500x500.jpg"),
-            Pair("Pritam", "https://c.saavncdn.com/artists/Pritam_Chakraborty-20170711073326_500x500.jpg"),
-            Pair("KK", "https://c.saavncdn.com/artists/KK_500x500.jpg"),
-            Pair("Shreya Ghoshal", "https://c.saavncdn.com/artists/Shreya_Ghoshal_007_20241101074144_500x500.jpg")
-        )
-    }
 
     val topPlaylistPairs = remember(uiState.homeData?.topPlaylists) {
         uiState.homeData?.topPlaylists?.chunked(2).orEmpty()
@@ -296,22 +266,12 @@ fun MusicScreen(
                         onAlbumClick = onNavigateToAlbum
                     )
                 }
-            } else if (!uiState.isLoading) {
-                item(key = "featured_fallback") {
-                    SectionHeader(
-                        title = "Featured Releases",
-                        contentPadding = PaddingValues(
-                            start = 20.dp,
-                            end = 20.dp,
-                            top = 16.dp,
-                            bottom = Spacing.headerToContent
-                        )
-                    )
-                    FeaturedHeroCarousel(
-                        albums = mockFeatured,
-                        cardWidth = minOf(300.dp, screenWidth - 60.dp),
-                        animatorScale = animatorScale,
-                        onAlbumClick = {}
+            } else if (!uiState.isLoading && uiState.homeError != null && uiState.homeData == null) {
+                // ─── Error State: replaces all content sections ───
+                item(key = "error_state") {
+                    MusicErrorState(
+                        errorType = uiState.homeErrorType ?: uiState.errorType ?: MusicErrorType.SERVER,
+                        onRetry = { viewModel.loadData(forceRefresh = true) }
                     )
                 }
             }
@@ -472,43 +432,6 @@ fun MusicScreen(
                         }
                     }
                 }
-            } else if (!uiState.isLoading) {
-                item(key = "top_playlists_fallback_header") {
-                    SectionHeader(
-                        title = "Top Playlists",
-                        contentPadding = PaddingValues(
-                            start = 20.dp,
-                            end = 20.dp,
-                            top = Spacing.sectionGap,
-                            bottom = Spacing.headerToContent
-                        )
-                    )
-                }
-                items(fallbackPlaylists, key = { pair -> pair.map { it.id }.joinToString("_") }) { pair ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CompactPlaylistTile(
-                            title = pair[0].title,
-                            imageUrl = pair[0].imageUrl ?: "",
-                            onClick = {},
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (pair.size > 1) {
-                            CompactPlaylistTile(
-                                title = pair[1].title,
-                                imageUrl = pair[1].imageUrl ?: "",
-                                onClick = {},
-                                modifier = Modifier.weight(1f)
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
             }
 
             // ─── 6. Popular Artists (80dp Avatars with Faint Pink Ring) ───
@@ -542,33 +465,9 @@ fun MusicScreen(
                         }
                     }
                 }
-            } else if (!uiState.isLoading) {
-                item(key = "popular_artists_fallback") {
-                    SectionHeader(
-                        title = "Popular Artists",
-                        contentPadding = PaddingValues(
-                            start = 20.dp,
-                            end = 20.dp,
-                            top = Spacing.sectionGap,
-                            bottom = Spacing.headerToContent
-                        )
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        items(fallbackArtists, key = { it.first }) { artist ->
-                            ArtistAvatarItem(
-                                name = artist.first,
-                                imageUrl = artist.second,
-                                onClick = { onNavigateToArtist(artist.first) }
-                            )
-                        }
-                    }
-                }
             }
 
-            // ─── 7. Best Of (Unchanged per instructions) ───
+            // ─── 7. Best Of ───
             val bestOfList = uiState.homeData?.bestOf
             if (!bestOfList.isNullOrEmpty()) {
                 item(key = "best_of_section") {
@@ -592,31 +491,6 @@ fun MusicScreen(
                                 imageUrl = playlist.imageUrl ?: "",
                                 onClick = { onNavigateToPlaylist(playlist.id) },
                                 modifier = Modifier.animateItem()
-                            )
-                        }
-                    }
-                }
-            } else if (!uiState.isLoading) {
-                item(key = "best_of_fallback") {
-                    SectionHeader(
-                        title = "Best Of",
-                        contentPadding = PaddingValues(
-                            start = 20.dp,
-                            end = 20.dp,
-                            top = Spacing.sectionGap,
-                            bottom = Spacing.headerToContent
-                        )
-                    )
-
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        items(mockBestOf, key = { it.id }) { playlist ->
-                            SquareCard(
-                                title = playlist.title,
-                                imageUrl = playlist.imageUrl ?: "",
-                                onClick = {}
                             )
                         }
                     }
@@ -975,6 +849,84 @@ private fun SquareCard(
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 maxLines = 2
+            )
+        }
+    }
+}
+
+
+// ─────────────────────────────────────────────────────────────
+// Error State: No internet / API down with Retry
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun MusicErrorState(
+    errorType: MusicErrorType,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val icon = if (errorType == MusicErrorType.NETWORK)
+        Icons.Outlined.CloudOff else Icons.Outlined.ErrorOutline
+    val title = if (errorType == MusicErrorType.NETWORK)
+        "No internet connection" else "Music API is down"
+    val subtitle = if (errorType == MusicErrorType.NETWORK)
+        "Check your internet connection and try again"
+    else
+        "We couldn't load music right now. Please try again"
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 64.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(56.dp)
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .pressable(
+                    onClick = onRetry,
+                    pressedScale = MotionTokens.ButtonPressScale
+                )
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Refresh,
+                contentDescription = null,
+                tint = PinkPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Retry",
+                style = MaterialTheme.typography.labelLarge.copy(
+                    color = PinkPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
             )
         }
     }

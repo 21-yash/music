@@ -2,6 +2,9 @@ package com.synq.features.sports
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.synq.core.domain.AppError
+import com.synq.core.domain.AppErrorException
+import com.synq.core.network.NetworkMonitor
 import com.synq.data.local.SportsPreferences
 import com.synq.data.local.db.entity.FollowedTeamEntity
 import com.synq.data.repository.FollowedTeamRepository
@@ -19,9 +22,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+enum class SportsErrorType {
+    NETWORK,
+    SERVER
+}
+
 data class SportsUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
+    val errorType: SportsErrorType? = null,
     val selectedFilter: String = "live",
     val matches: List<MatchSummary> = emptyList()
 )
@@ -30,7 +39,8 @@ data class SportsUiState(
 class SportsViewModel @Inject constructor(
     private val repository: SportsRepository,
     private val sportsPreferences: SportsPreferences,
-    private val followedTeamRepository: FollowedTeamRepository
+    private val followedTeamRepository: FollowedTeamRepository,
+    private val networkMonitor: NetworkMonitor
 ) : ViewModel() {
 
     val followedTeams: StateFlow<List<FollowedTeamEntity>> = followedTeamRepository.followedTeams
@@ -53,7 +63,7 @@ class SportsViewModel @Inject constructor(
                     }
                 } else {
                     fetchJob?.cancel()
-                    _uiState.update { it.copy(isLoading = false, error = null, matches = emptyList()) }
+                    _uiState.update { it.copy(isLoading = false, error = null, errorType = null, matches = emptyList()) }
                 }
             }
         }
@@ -61,8 +71,8 @@ class SportsViewModel @Inject constructor(
 
     fun onFilterSelected(filter: String) {
         if (_uiState.value.selectedFilter == filter) return
-        
-        _uiState.update { it.copy(selectedFilter = filter) }
+
+        _uiState.update { it.copy(selectedFilter = filter, matches = emptyList(), error = null, errorType = null) }
         fetchMatches(filter)
     }
 
@@ -100,23 +110,28 @@ class SportsViewModel @Inject constructor(
     private fun fetchMatches(filter: String) {
         if (!sportsPreferences.isSportsEnabled.value) {
             fetchJob?.cancel()
-            _uiState.update { it.copy(isLoading = false, error = null, matches = emptyList()) }
+            _uiState.update { it.copy(isLoading = false, error = null, errorType = null, matches = emptyList()) }
             return
         }
         fetchJob?.cancel()
-        _uiState.update { it.copy(isLoading = true, error = null) }
+        _uiState.update { it.copy(isLoading = true, error = null, errorType = null) }
         fetchJob = viewModelScope.launch {
             repository.getMatches(filter).collect { result ->
                 result.fold(
                     onSuccess = { matches ->
-                        _uiState.update { it.copy(isLoading = false, matches = matches) }
+                        _uiState.update {
+                            it.copy(isLoading = false, error = null, errorType = null, matches = matches)
+                        }
                     },
                     onFailure = { error ->
-                        _uiState.update { 
+                        val appError = (error as? AppErrorException)?.appError
+                        val isNetworkError = networkMonitor.isUserInternetIssue(appError)
+                        _uiState.update {
                             it.copy(
-                                isLoading = false, 
-                                error = error.message ?: "An unknown error occurred"
-                            ) 
+                                isLoading = false,
+                                error = if (isNetworkError) "No internet connection" else (error.message ?: "Cricket API is down"),
+                                errorType = if (isNetworkError) SportsErrorType.NETWORK else SportsErrorType.SERVER
+                            )
                         }
                     }
                 )

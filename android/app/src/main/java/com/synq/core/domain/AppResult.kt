@@ -57,8 +57,10 @@ sealed class AppError(
     val message: String,
 ) {
     /** Network is unreachable */
-    class Network(message: String = "No internet connection") :
-        AppError("NETWORK_ERROR", message)
+    class Network(
+        message: String = "No internet connection",
+        val cause: Throwable? = null
+    ) : AppError("NETWORK_ERROR", message)
 
     /** Server returned an error response */
     class Server(code: String, message: String) :
@@ -80,3 +82,8 @@ sealed class AppError(
     class Unknown(message: String = "An unexpected error occurred") :
         AppError("UNKNOWN", message)
 }
+
+/**
+ * Exception wrapper preserving typed [AppError] across standard Kotlin [Result] boundaries.
+ */
+class AppErrorException(val appError: AppError) : Exception(appError.message)

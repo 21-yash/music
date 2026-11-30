@@ -30,7 +30,8 @@ const envSchema = z.object({
   JWT_ACCESS_SECRET: z.string().min(1, 'JWT_ACCESS_SECRET is required'),
   JWT_REFRESH_SECRET: z.string().min(1, 'JWT_REFRESH_SECRET is required'),
 
-  // JioSaavn Vercel proxy API key (required in production to prevent open relay abuse)
+  // JioSaavn Vercel proxy URL & API key
+  JIOSAAVN_PROXY_URL: z.string().url().optional(),
   JIOSAAVN_PROXY_KEY: z.string().optional(),
 
   // App internal API key (min 32 characters)

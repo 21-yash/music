@@ -23,12 +23,12 @@ class MusicRepository @Inject constructor(
     fun getCachedHomeData(): HomeData? = cachedHomeData
 
     suspend fun getTrending(provider: String? = null, forceRefresh: Boolean = false): AppResult<List<Song>> {
-        if (!forceRefresh && cachedTrendingSongs != null) {
+        if (!forceRefresh && !cachedTrendingSongs.isNullOrEmpty()) {
             return AppResult.Success(cachedTrendingSongs!!)
         }
         val result = safeApiCall { api.getTrending(provider) }
             .map { response -> response.songs.map { it.toDomain() } }
-        if (result is AppResult.Success) {
+        if (result is AppResult.Success && result.data.isNotEmpty()) {
             cachedTrendingSongs = result.data
         }
         return result
@@ -89,11 +89,17 @@ class MusicRepository @Inject constructor(
         }
         val result = safeApiCall { api.getHomeData(provider) }
             .map { it.toDomain() }
-        if (result is AppResult.Success) {
+        if (result is AppResult.Success && result.data.hasContent()) {
             cachedHomeData = result.data
         }
         return result
     }
+
+    private fun HomeData.hasContent(): Boolean =
+        featuredReleases.isNotEmpty() ||
+            topPlaylists.isNotEmpty() ||
+            charts.isNotEmpty() ||
+            bestOf.isNotEmpty()
 
     suspend fun getRelatedSongs(
         songId: String,

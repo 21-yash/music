@@ -31,9 +31,9 @@ import {
   getQualityLabel,
 } from './jiosaavnCrypto';
 import { logger } from '../../../utils/logger';
+import { ServiceUnavailableError } from '../../../utils/errors';
 
-// Use our custom Vercel proxy running in Mumbai (bom1) to bypass geo-blocks
-const BASE_URL = 'https://music-jiosaavn-proxy.vercel.app/api/index';
+// Base URL for the Mumbai (bom1) JioSaavn proxy is configured via JIOSAAVN_PROXY_URL in .env
 
 /**
  * Curated list of popular artists with permanent JioSaavn CDN images.
@@ -468,7 +468,7 @@ export class JioSaavnProvider implements MusicProvider {
       return deduplicateAndRank(songs).slice(0, 30);
     } catch (error) {
       logger.error({ error }, 'JioSaavn: failed to fetch trending');
-      return [];
+      throw new ServiceUnavailableError('Music service is temporarily unavailable');
     }
   }
 
@@ -517,6 +517,15 @@ export class JioSaavnProvider implements MusicProvider {
         imageUrl: upgradeImageUrl(c.image),
       })).filter((c: any) => c.id);
 
+      if (
+        featuredReleases.length === 0 &&
+        topPlaylists.length === 0 &&
+        charts.length === 0 &&
+        bestOf.length === 0
+      ) {
+        throw new ServiceUnavailableError('Music service returned empty homepage data');
+      }
+
       return {
         featuredReleases,
         topPlaylists,
@@ -525,8 +534,11 @@ export class JioSaavnProvider implements MusicProvider {
         popularArtists: POPULAR_ARTISTS,
       };
     } catch (error) {
+      if (error instanceof ServiceUnavailableError) {
+        throw error;
+      }
       logger.error({ error }, 'JioSaavn: failed to fetch home data');
-      return { featuredReleases: [], topPlaylists: [], charts: [], bestOf: [], popularArtists: [] };
+      throw new ServiceUnavailableError('Music service is temporarily unavailable');
     }
   }
 
@@ -604,7 +616,12 @@ export class JioSaavnProvider implements MusicProvider {
   // ─── Internal fetch helpers ──────────────────────────────────────
 
   private async fetch<T>(params: URLSearchParams): Promise<T> {
-    const url = `${BASE_URL}?${params.toString()}`;
+    const baseUrl = process.env.JIOSAAVN_PROXY_URL?.trim();
+    if (!baseUrl) {
+      throw new ServiceUnavailableError('JIOSAAVN_PROXY_URL is not configured');
+    }
+
+    const url = `${baseUrl}?${params.toString()}`;
 
     const response = await fetch(url, {
       headers: getProxyHeaders(),

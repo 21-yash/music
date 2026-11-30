@@ -39,7 +39,7 @@ suspend fun <T> safeApiCall(
     } catch (e: RateLimitException) {
         AppResult.Error(AppError.Server("TOO_MANY_REQUESTS", "Too many requests, try again in ${e.retryAfterSeconds} seconds"))
     } catch (e: IOException) {
-        AppResult.Error(AppError.Network())
+        AppResult.Error(AppError.Network(cause = e))
     } catch (e: HttpException) {
         val errorBody = try { e.response()?.errorBody()?.string() } catch (_: Exception) { null }
         var errorCode = "HTTP_${e.code()}"

@@ -1,7 +1,8 @@
 package com.synq.features.sports.data.repository
 
-import com.synq.data.remote.safeApiCall
+import com.synq.core.domain.AppErrorException
 import com.synq.core.domain.AppResult
+import com.synq.data.remote.safeApiCall
 import com.synq.features.sports.data.api.SportsApi
 import com.synq.features.sports.domain.model.MatchSummary
 import com.synq.features.sports.domain.repository.SportsRepository
@@ -24,7 +25,7 @@ class SportsRepositoryImpl @Inject constructor(
                 emit(Result.success(domainMatches))
             }
             is AppResult.Error -> {
-                emit(Result.failure(Exception(result.error.message)))
+                emit(Result.failure(AppErrorException(result.error)))
             }
         }
     }
@@ -32,7 +33,7 @@ class SportsRepositoryImpl @Inject constructor(
         val result = safeApiCall { api.getMatchDetails(matchId) }
         when (result) {
             is AppResult.Success -> emit(Result.success(result.data.match.toDomain()))
-            is AppResult.Error -> emit(Result.failure(Exception(result.error.message)))
+            is AppResult.Error -> emit(Result.failure(AppErrorException(result.error)))
         }
     }
 
@@ -40,7 +41,7 @@ class SportsRepositoryImpl @Inject constructor(
         val result = safeApiCall { api.getScorecard(matchId) }
         when (result) {
             is AppResult.Success -> emit(Result.success(result.data.scorecard.toDomain()))
-            is AppResult.Error -> emit(Result.failure(Exception(result.error.message)))
+            is AppResult.Error -> emit(Result.failure(AppErrorException(result.error)))
         }
     }
 
@@ -48,7 +49,7 @@ class SportsRepositoryImpl @Inject constructor(
         val result = safeApiCall { api.getSquads(matchId) }
         when (result) {
             is AppResult.Success -> emit(Result.success(result.data.squads.toDomain()))
-            is AppResult.Error -> emit(Result.failure(Exception(result.error.message)))
+            is AppResult.Error -> emit(Result.failure(AppErrorException(result.error)))
         }
     }
 
@@ -56,7 +57,7 @@ class SportsRepositoryImpl @Inject constructor(
         val result = safeApiCall { api.getHighlights(matchId) }
         when (result) {
             is AppResult.Success -> emit(Result.success(result.data.highlights.map { it.toDomain() }))
-            is AppResult.Error -> emit(Result.failure(Exception(result.error.message)))
+            is AppResult.Error -> emit(Result.failure(AppErrorException(result.error)))
         }
     }
 }

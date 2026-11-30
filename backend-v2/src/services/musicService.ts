@@ -1,7 +1,7 @@
 import type { MusicProvider, Song, Album, Artist, Playlist, SearchResults, StreamInfo } from '../providers/music';
 import { getRedisClient } from '../config/redis';
 import { logger } from '../utils/logger';
-import { AppError } from '../utils/errors';
+import { AppError, ServiceUnavailableError } from '../utils/errors';
 import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
 import { Playlist as PlaylistModel } from '../models/Playlist';
@@ -251,6 +251,15 @@ export async function getPlaylist(id: string, providerId?: string): Promise<Play
   return playlist;
 }
 
+function hasHomeContent(data: import('../providers/music').HomeData): boolean {
+  return (
+    data.featuredReleases.length > 0 ||
+    data.topPlaylists.length > 0 ||
+    data.charts.length > 0 ||
+    data.bestOf.length > 0
+  );
+}
+
 /**
  * Get trending songs.
  */
@@ -258,9 +267,12 @@ export async function getTrending(providerId?: string): Promise<Song[]> {
   const provider = getProvider(providerId);
   const cacheKey = `${CACHE_PREFIX.trending}:${provider.name}`;
   const cached = await getFromCache<Song[]>(cacheKey);
-  if (cached) return cached;
+  if (cached && cached.length > 0) return cached;
 
   const songs = await provider.getTrending();
+  if (songs.length === 0) {
+    throw new ServiceUnavailableError('Music service is temporarily unavailable');
+  }
   await storeStreamTokens(songs);
   const sanitized = songs.map(stripStreamRef);
   await setCache(cacheKey, sanitized, CACHE_TTL.trending);
@@ -274,9 +286,12 @@ export async function getHomeData(providerId?: string): Promise<import('../provi
   const provider = getProvider(providerId);
   const cacheKey = `music:home:${provider.name}`;
   const cached = await getFromCache<import('../providers/music').HomeData>(cacheKey);
-  if (cached) return cached;
+  if (cached && hasHomeContent(cached)) return cached;
 
   const homeData = await provider.getHomeData();
+  if (!hasHomeContent(homeData)) {
+    throw new ServiceUnavailableError('Music service is temporarily unavailable');
+  }
   await setCache(cacheKey, homeData, CACHE_TTL.trending);
   return homeData;
 }

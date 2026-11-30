@@ -99,6 +99,23 @@ class NetworkMonitor(
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    fun isInternetValidated(): Boolean {
+        val activeNetwork = connectivityManager?.activeNetwork ?: return false
+        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    fun isUserInternetIssue(appError: com.synq.core.domain.AppError?): Boolean {
+        if (!isOnline.value) return true
+        if (appError is com.synq.core.domain.AppError.Network) {
+            if (!isInternetValidated()) return true
+            val cause = appError.cause
+            return cause == null || cause is java.net.UnknownHostException
+        }
+        return false
+    }
+
     fun startMonitoring() {
         if (isMonitoring) return
         isMonitoring = true

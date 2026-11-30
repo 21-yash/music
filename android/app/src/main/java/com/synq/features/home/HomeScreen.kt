@@ -40,6 +40,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,7 +83,9 @@ import androidx.compose.material.icons.filled.Groups
 import coil.compose.AsyncImage
 import java.util.Calendar
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.synq.features.music.MusicErrorType
 import com.synq.features.music.MusicViewModel
+import com.synq.features.sports.SportsErrorType
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,6 +106,7 @@ import com.synq.ui.motion.pressable
 import com.synq.ui.motion.shimmer
 import com.synq.ui.motion.pressScale
 import com.synq.ui.theme.PinkGradient
+import com.synq.ui.theme.PinkPrimary
 import com.synq.ui.theme.PinkSoft
 import com.synq.ui.theme.SemanticLive
 import com.synq.ui.theme.SemanticSuccess
@@ -264,8 +270,29 @@ fun HomeScreen(
                     }
                 }
 
-                // Live Action — only shown when sports is enabled and there are active/scheduled matches
-                if (isSportsEnabled && matches.isNotEmpty()) {
+                // Live Action — shown when sports is enabled and there are matches or an error
+                if (isSportsEnabled && !sportsUiState.isLoading && sportsUiState.error != null && matches.isEmpty()) {
+                    item {
+                        SectionHeader(
+                            title = "Live Action",
+                            contentPadding = PaddingValues(
+                                start = Spacing.screenHorizontal,
+                                end = Spacing.screenHorizontal,
+                                top = 8.dp,
+                                bottom = Spacing.headerToContent
+                            )
+                        )
+                    }
+                    item {
+                        SectionErrorCard(
+                            isNetworkError = sportsUiState.errorType == SportsErrorType.NETWORK,
+                            apiDownTitle = "Cricket API is down",
+                            apiDownSubtitle = "Couldn't load live scores right now",
+                            accentColor = SportsAccent,
+                            onRetry = { sportsViewModel.retry() }
+                        )
+                    }
+                } else if (isSportsEnabled && matches.isNotEmpty()) {
                     item {
                         SectionHeader(
                             title = "Live Action",
@@ -304,7 +331,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(
                             start = Spacing.screenHorizontal,
                             end = Spacing.screenHorizontal,
-                            top = if (isSportsEnabled && (matches.isNotEmpty() || sportsUiState.isLoading)) Spacing.sectionGap else 8.dp,
+                            top = if (isSportsEnabled && (matches.isNotEmpty() || sportsUiState.isLoading || sportsUiState.error != null)) Spacing.sectionGap else 8.dp,
                             bottom = Spacing.headerToContent
                         )
                     )
@@ -504,12 +531,14 @@ fun HomeScreen(
                     }
                 }
 
-                if (uiState.error != null && trending.isEmpty()) {
+                if (!uiState.isLoading && uiState.trendingError != null && trending.isEmpty()) {
                     item {
-                        Text(
-                            text = uiState.error ?: "Failed to load trending songs",
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(horizontal = Spacing.screenHorizontal)
+                        SectionErrorCard(
+                            isNetworkError = (uiState.trendingErrorType ?: uiState.errorType) == MusicErrorType.NETWORK,
+                            apiDownTitle = "Music API is down",
+                            apiDownSubtitle = "Couldn't load trending music right now",
+                            accentColor = PinkPrimary,
+                            onRetry = { musicViewModel.loadData(forceRefresh = true) }
                         )
                     }
                 }
@@ -1053,5 +1082,70 @@ private fun RecentSongTileSkeleton() {
                 .clip(MaterialTheme.shapes.small)
                 .shimmer(MaterialTheme.shapes.small)
         )
+    }
+}
+
+@Composable
+private fun SectionErrorCard(
+    isNetworkError: Boolean,
+    apiDownTitle: String,
+    apiDownSubtitle: String,
+    accentColor: Color,
+    onRetry: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.screenHorizontal, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = if (isNetworkError) Icons.Outlined.CloudOff else Icons.Outlined.ErrorOutline,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(24.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (isNetworkError) "No internet connection" else apiDownTitle,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = if (isNetworkError) "Check your connection and try again" else apiDownSubtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .pressable(
+                    onClick = onRetry,
+                    pressedScale = MotionTokens.ButtonPressScale
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Refresh,
+                contentDescription = "Retry",
+                tint = accentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Retry",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = accentColor,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
+        }
     }
 }

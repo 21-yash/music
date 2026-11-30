@@ -25,6 +25,7 @@ import {
   mapSquads,
 } from './cricbuzzMapper';
 import { logger } from '../../../utils/logger';
+import { ServiceUnavailableError } from '../../../utils/errors';
 
 // ─── Cricbuzz URLs ───────────────────────────────────────────────────
 
@@ -63,7 +64,7 @@ export class CricbuzzProvider implements SportsProvider {
 
     if (!allChunks) {
       logger.warn({ filter }, 'No RSC chunks extracted from Cricbuzz page');
-      return [];
+      throw new ServiceUnavailableError('Cricket service is temporarily unavailable');
     }
 
     // Upcoming page uses a different RSC nesting structure
