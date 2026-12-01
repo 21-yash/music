@@ -52,8 +52,8 @@ class MusicGlanceWidget : GlanceAppWidget() {
 
     companion object {
         const val EXTRA_OPEN_PLAYER = "extra_open_player"
-        private val TWO_ROW_MIN_HEIGHT = 105.dp
-        private val FIVE_COL_MIN_WIDTH = 296.dp
+        val TWO_ROW_MIN_HEIGHT = 105.dp
+        val FIVE_COL_MIN_WIDTH = 296.dp
     }
 
     // Use Exact sizing so 1-row heights (< 68dp) never fall back to a smaller width bucket
@@ -107,8 +107,8 @@ private fun MusicWidgetContent(
     openAppAction: Action,
 ) {
     val size = LocalSize.current
-    val isTwoRow = size.height >= 105.dp
-    val showSkipsOnSingleRow = size.width >= 296.dp
+    val isTwoRow = size.height >= MusicGlanceWidget.TWO_ROW_MIN_HEIGHT
+    val showSkipsOnSingleRow = size.width >= MusicGlanceWidget.FIVE_COL_MIN_WIDTH
 
     val boxModifier = GlanceModifier
         .fillMaxSize()

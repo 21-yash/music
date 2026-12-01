@@ -159,7 +159,6 @@ dependencies {
 
     // Jetpack Glance (Home Screen Widgets)
     implementation(libs.glance.appwidget)
-    implementation(libs.glance.material3)
 
     // Testing
     testImplementation(libs.junit)

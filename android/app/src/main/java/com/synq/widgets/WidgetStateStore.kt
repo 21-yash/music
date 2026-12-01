@@ -46,17 +46,17 @@ class WidgetStateStore @Inject constructor(
     private val artworkMutex = Mutex()
 
     val musicSnapshotFlow: Flow<MusicWidgetSnapshot> = context.widgetDataStore.data.map { prefs ->
-        decodeMusic(prefs[KEY_MUSIC_SNAPSHOT])
+        decodeMusicSnapshot(prefs[KEY_MUSIC_SNAPSHOT])
     }
 
     val sportsStateFlow: Flow<SportsWidgetState> = context.widgetDataStore.data.map { prefs ->
-        decodeSports(prefs[KEY_SPORTS_STATE])
+        decodeSportsState(prefs[KEY_SPORTS_STATE])
     }
 
     suspend fun readMusicSnapshot(): MusicWidgetSnapshot = musicSnapshotFlow.first()
 
     suspend fun writeMusicSnapshot(snapshot: MusicWidgetSnapshot) {
-        val encoded = json.encodeToString(snapshot)
+        val encoded = encodeMusicSnapshot(snapshot)
         context.widgetDataStore.edit { prefs ->
             prefs[KEY_MUSIC_SNAPSHOT] = encoded
         }
@@ -65,7 +65,7 @@ class WidgetStateStore @Inject constructor(
     suspend fun readSportsState(): SportsWidgetState = sportsStateFlow.first()
 
     suspend fun writeSportsState(state: SportsWidgetState) {
-        val encoded = json.encodeToString(state)
+        val encoded = encodeSportsState(state)
         context.widgetDataStore.edit { prefs ->
             prefs[KEY_SPORTS_STATE] = encoded
         }
@@ -94,10 +94,10 @@ class WidgetStateStore @Inject constructor(
     suspend fun updateSportsState(transform: (SportsWidgetState) -> SportsWidgetState): SportsWidgetState {
         var updated = SportsWidgetState()
         context.widgetDataStore.edit { prefs ->
-            val current = decodeSports(prefs[KEY_SPORTS_STATE])
+            val current = decodeSportsState(prefs[KEY_SPORTS_STATE])
             updated = transform(current)
             if (updated != current) {
-                prefs[KEY_SPORTS_STATE] = json.encodeToString(updated)
+                prefs[KEY_SPORTS_STATE] = encodeSportsState(updated)
             }
         }
         return updated
@@ -164,7 +164,10 @@ class WidgetStateStore @Inject constructor(
         }
     }
 
-    private fun decodeMusic(raw: String?): MusicWidgetSnapshot {
+    internal fun encodeMusicSnapshot(snapshot: MusicWidgetSnapshot): String =
+        json.encodeToString(snapshot)
+
+    internal fun decodeMusicSnapshot(raw: String?): MusicWidgetSnapshot {
         if (raw.isNullOrBlank()) return MusicWidgetSnapshot()
         return try {
             json.decodeFromString<MusicWidgetSnapshot>(raw)
@@ -173,7 +176,10 @@ class WidgetStateStore @Inject constructor(
         }
     }
 
-    private fun decodeSports(raw: String?): SportsWidgetState {
+    internal fun encodeSportsState(state: SportsWidgetState): String =
+        json.encodeToString(state)
+
+    internal fun decodeSportsState(raw: String?): SportsWidgetState {
         if (raw.isNullOrBlank()) return SportsWidgetState()
         return try {
             json.decodeFromString<SportsWidgetState>(raw)

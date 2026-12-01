@@ -57,6 +57,11 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+# Keep Jetpack Glance ActionCallback subclasses instantiated via reflection
+-keep class * extends androidx.glance.appwidget.action.ActionCallback {
+    public <init>();
+}
+
 # Retrofit & OkHttp
 -keepattributes Signature
 -keepattributes Exceptions

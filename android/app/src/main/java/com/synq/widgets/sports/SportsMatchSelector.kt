@@ -5,7 +5,9 @@ import com.synq.features.sports.domain.model.MatchDetails
 import com.synq.features.sports.domain.model.MatchState
 import com.synq.features.sports.domain.model.MatchSummary
 import com.synq.features.sports.domain.model.Team
+import java.text.DateFormat
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -13,11 +15,6 @@ import java.util.Locale
  * Pure selection and formatting rules for [SportsGlanceWidget].
  */
 object SportsMatchSelector {
-
-    data class SelectionResult(
-        val match: MatchSummary,
-        val isFollowed: Boolean,
-    )
 
     data class PickerListResult(
         val kind: String, // "LIVE", "UPCOMING", or ""
@@ -35,56 +32,6 @@ object SportsMatchSelector {
 
     fun isFollowedMatch(match: MatchSummary, followedTeams: List<FollowedTeamEntity>): Boolean {
         return isTeamFollowed(match.team1, followedTeams) || isTeamFollowed(match.team2, followedTeams)
-    }
-
-    /**
-     * Selects the featured match to display on the home screen widget:
-     * 1. Followed team's LIVE match
-     * 2. Followed team's nearest UPCOMING match
-     * 3. Top LIVE match overall
-     * 4. Nearest UPCOMING match overall
-     * 5. Most recent COMPLETED match
-     */
-    fun selectFeaturedMatch(
-        matches: List<MatchSummary>,
-        followedTeams: List<FollowedTeamEntity>,
-    ): SelectionResult? {
-        if (matches.isEmpty()) return null
-
-        val distinct = matches.distinctBy { it.id }
-
-        val followedLive = distinct.firstOrNull { match ->
-            isMatchLive(match) && isFollowedMatch(match, followedTeams)
-        }
-        if (followedLive != null) {
-            return SelectionResult(followedLive, isFollowed = true)
-        }
-
-        val followedUpcoming = distinct
-            .filter { it.state == MatchState.UPCOMING && isFollowedMatch(it, followedTeams) }
-            .minByOrNull { if (it.startTime > 0L) it.startTime else Long.MAX_VALUE }
-        if (followedUpcoming != null) {
-            return SelectionResult(followedUpcoming, isFollowed = true)
-        }
-
-        val topLive = distinct.firstOrNull { isMatchLive(it) }
-        if (topLive != null) {
-            return SelectionResult(topLive, isFollowed = false)
-        }
-
-        val nearestUpcoming = distinct
-            .filter { it.state == MatchState.UPCOMING }
-            .minByOrNull { if (it.startTime > 0L) it.startTime else Long.MAX_VALUE }
-        if (nearestUpcoming != null) {
-            return SelectionResult(nearestUpcoming, isFollowed = false)
-        }
-
-        val latestCompleted = distinct
-            .filter { it.state == MatchState.COMPLETED || it.state == MatchState.ABANDONED || it.state == MatchState.NO_RESULT }
-            .maxByOrNull { it.startTime }
-        return latestCompleted?.let {
-            SelectionResult(it, isFollowed = isFollowedMatch(it, followedTeams))
-        }
     }
 
     fun isMatchLive(match: MatchSummary): Boolean {
@@ -184,9 +131,23 @@ object SportsMatchSelector {
         updatedAtMs: Long,
     ): SportsWidgetSnapshot = toSnapshot(details.summary, isFollowed, updatedAtMs)
 
-    fun formatTimeShort(timestampMs: Long): String {
+    fun formatTimeShort(
+        timestampMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        locale: Locale = Locale.getDefault(),
+    ): String {
         if (timestampMs <= 0L) return ""
-        return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestampMs))
+        val timeText = DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(Date(timestampMs))
+        val targetCal = Calendar.getInstance(locale).apply { timeInMillis = timestampMs }
+        val nowCal = Calendar.getInstance(locale).apply { timeInMillis = nowMs }
+        val isSameDay = targetCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
+            targetCal.get(Calendar.DAY_OF_YEAR) == nowCal.get(Calendar.DAY_OF_YEAR)
+        return if (isSameDay) {
+            timeText
+        } else {
+            val dateText = DateFormat.getDateInstance(DateFormat.SHORT, locale).format(Date(timestampMs))
+            "$dateText $timeText"
+        }
     }
 
     fun formatStartTime(startTimeMs: Long): String {
