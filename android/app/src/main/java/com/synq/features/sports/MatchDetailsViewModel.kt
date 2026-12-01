@@ -65,6 +65,7 @@ class MatchDetailsViewModel @Inject constructor(
     private val musicPlayerManager: MusicPlayerManager,
     private val followedTeamRepository: FollowedTeamRepository,
     private val activeMatchTracker: ActiveMatchTracker,
+    private val sportsWidgetSync: com.synq.widgets.sports.SportsWidgetSync,
     private val json: Json,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
@@ -265,6 +266,7 @@ class MatchDetailsViewModel @Inject constructor(
         if (shouldRefreshLiveScorecard) {
             refreshScorecard(force = false)
         }
+        sportsWidgetSync.updateFromMatchDetailsAsync(newDetails)
 
         emittedEvent?.let { event ->
             eventClearJob?.cancel()

@@ -53,9 +53,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -235,6 +237,7 @@ fun FullPlayerSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
             .background(containerBg)
             .offset { IntOffset(0, dragOffsetY.roundToInt()) }
             .pointerInput(isAnyTabOpen) {
@@ -2150,7 +2153,7 @@ private fun AmbientBackground(imageUrl: String?, isDark: Boolean) {
         label = "driftAlpha"
     )
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
         AsyncImage(
             model = imageUrl,
             contentDescription = null,
@@ -2163,7 +2166,7 @@ private fun AmbientBackground(imageUrl: String?, isDark: Boolean) {
                     scaleY = driftScale
                     alpha = if (canBlur) driftAlpha else 0.25f
                 }
-                .then(if (canBlur) Modifier.blur(60.dp) else Modifier)
+                .then(if (canBlur) Modifier.blur(60.dp, BlurredEdgeTreatment.Rectangle) else Modifier)
         )
         
         if (isDark) {

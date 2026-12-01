@@ -40,7 +40,8 @@ class SportsViewModel @Inject constructor(
     private val repository: SportsRepository,
     private val sportsPreferences: SportsPreferences,
     private val followedTeamRepository: FollowedTeamRepository,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val sportsWidgetSync: com.synq.widgets.sports.SportsWidgetSync
 ) : ViewModel() {
 
     val followedTeams: StateFlow<List<FollowedTeamEntity>> = followedTeamRepository.followedTeams
@@ -103,6 +104,7 @@ class SportsViewModel @Inject constructor(
                 }
             } finally {
                 inFlightTeamToggles.remove(teamKey)
+                sportsWidgetSync.updateFromMatchesAsync(_uiState.value.matches)
             }
         }
     }
@@ -122,6 +124,7 @@ class SportsViewModel @Inject constructor(
                         _uiState.update {
                             it.copy(isLoading = false, error = null, errorType = null, matches = matches)
                         }
+                        sportsWidgetSync.updateFromMatchesAsync(matches)
                     },
                     onFailure = { error ->
                         val appError = (error as? AppErrorException)?.appError

@@ -95,6 +95,22 @@ class MainActivity : ComponentActivity() {
                 intent?.data = null
             }
             rootViewModel.onNotificationMatchId(matchId)
+            return
+        }
+
+        val openPlayerFromExtra = intent?.getBooleanExtra(
+            com.synq.widgets.music.MusicGlanceWidget.EXTRA_OPEN_PLAYER,
+            false
+        ) == true
+        val openPlayerFromUri = intent?.data?.let {
+            it.scheme == "synq" && it.host == "music" && it.pathSegments.firstOrNull() == "player"
+        } == true
+        if (openPlayerFromExtra || openPlayerFromUri) {
+            intent?.removeExtra(com.synq.widgets.music.MusicGlanceWidget.EXTRA_OPEN_PLAYER)
+            if (openPlayerFromUri) {
+                intent?.data = null
+            }
+            rootViewModel.onOpenPlayerRequested()
         }
     }
 }

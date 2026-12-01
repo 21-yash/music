@@ -32,6 +32,7 @@ class SynqFirebaseMessagingService : FirebaseMessagingService() {
     @Inject lateinit var sportsPreferences: SportsPreferences
     @Inject lateinit var notificationPrefsLocal: NotificationPreferencesLocal
     @Inject lateinit var activeMatchTracker: ActiveMatchTracker
+    @Inject lateinit var sportsWidgetSync: com.synq.widgets.sports.SportsWidgetSync
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -54,6 +55,14 @@ class SynqFirebaseMessagingService : FirebaseMessagingService() {
         val data = message.data
         val matchId = data["matchId"]?.takeIf { it.isNotBlank() } ?: return
         val eventType = data["eventType"] ?: ""
+
+        // Keep live sports home widget updated when a match notification arrives
+        serviceScope.launch {
+            try {
+                sportsWidgetSync.refreshFromNetwork()
+            } catch (_: Exception) {
+            }
+        }
 
         // Respect per-category local toggles immediately too
         val categoryAllowed = when (eventType) {

@@ -28,6 +28,12 @@ class SynqApp : Application(), Configuration.Provider {
     @Inject
     lateinit var networkMonitor: NetworkMonitor
 
+    @Inject
+    lateinit var musicWidgetSync: com.synq.widgets.music.MusicWidgetSync
+
+    @Inject
+    lateinit var sportsWidgetSync: com.synq.widgets.sports.SportsWidgetSync
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -51,6 +57,10 @@ class SynqApp : Application(), Configuration.Provider {
         // Start network monitoring & schedule periodic background library sync
         networkMonitor.startMonitoring()
         SyncManager.schedulePeriodicSync(this)
+
+        // Start Glance widget observers
+        musicWidgetSync.start()
+        sportsWidgetSync.start()
     }
 }
 

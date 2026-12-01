@@ -38,7 +38,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor
 import javax.inject.Inject
@@ -77,7 +80,14 @@ class MusicPlayerManager @Inject constructor(
     private val streamCacheStorage: StreamCacheStorage,
     private val networkMonitor: com.synq.core.network.NetworkMonitor,
 ) : JamPlayerBridge, SleepTimerPlayerBridge {
+    private val _isInJamSession = MutableStateFlow(false)
+    val isInJamSession: StateFlow<Boolean> = _isInJamSession.asStateFlow()
+
     override var jamInterceptor: JamPlaybackInterceptor? = null
+        set(value) {
+            field = value
+            _isInJamSession.value = value != null
+        }
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -149,6 +159,8 @@ class MusicPlayerManager @Inject constructor(
 
     private var positionTrackerJob: Job? = null
     private var isFetchingRecommendations = false
+    private var pendingAutoAdvanceOnPrefetch = false
+    private var isWidgetNextInFlight = false
     private var lastPlayMediaUriTimestamp: Long? = null
 
     private val singleFlightExtractor = SingleFlightExtractor(scope = scope) { videoId, reason ->
@@ -189,17 +201,177 @@ class MusicPlayerManager @Inject constructor(
             context,
             ComponentName(context, PlaybackService::class.java)
         )
-        controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
-        controllerFuture?.addListener(
+        val future = MediaController.Builder(context, sessionToken).buildAsync()
+        controllerFuture = future
+        future.addListener(
             {
-                controller = controllerFuture?.get()
-                controller?.let { ctrl ->
-                    ctrl.addListener(playerListener)
-                    syncStateFromController(ctrl)
+                try {
+                    val resolved = future.get()
+                    controller = resolved
+                    resolved.addListener(playerListener)
+                    syncStateFromController(resolved)
+                } catch (_: Exception) {
+                    if (controllerFuture === future) {
+                        controllerFuture = null
+                    }
                 }
             },
             MoreExecutors.directExecutor()
         )
+    }
+
+    /**
+     * Suspends until [MediaController] has bound to [PlaybackService] (up to 3s),
+     * resetting poisoned futures on prior failure to prevent dropped widget commands.
+     */
+    suspend fun ensureControllerReady(): MediaController? = withContext(Dispatchers.Main) {
+        controller?.let { return@withContext it }
+        var future = controllerFuture
+        if (future != null && future.isDone) {
+            val existing = try {
+                future.get()
+            } catch (_: Exception) {
+                null
+            }
+            if (existing != null) {
+                controller = existing
+                return@withContext existing
+            }
+            // Prior future failed or was cancelled — reset and retry cleanly
+            controllerFuture = null
+            future = null
+        }
+
+        if (future == null) {
+            initializeController()
+            future = controllerFuture
+        }
+        val activeFuture = future ?: return@withContext null
+
+        withTimeoutOrNull(3000L) {
+            suspendCancellableCoroutine { cont ->
+                activeFuture.addListener(
+                    {
+                        val resolved = try {
+                            activeFuture.get().also { controller = it }
+                        } catch (_: Exception) {
+                            if (controllerFuture === activeFuture) {
+                                controllerFuture = null
+                            }
+                            null
+                        }
+                        if (cont.isActive) cont.resume(resolved)
+                    },
+                    MoreExecutors.directExecutor()
+                )
+            }
+        }
+    }
+
+    /**
+     * Handles Play/Pause from the home screen widget: disabled during Jam sessions;
+     * otherwise toggles active playback or plays the most recently played track when idle.
+     */
+    suspend fun resumeOrToggleFromWidget() = withContext(Dispatchers.Main) {
+        if (_isInJamSession.value) return@withContext
+        val ctrl = ensureControllerReady()
+        if (_playbackState.value.currentSong != null && ctrl?.currentMediaItem != null) {
+            togglePlayPause()
+            return@withContext
+        }
+        val lastSong = try {
+            withContext(Dispatchers.IO) { recentlyPlayedRepository.getRecentSongsList().firstOrNull() }
+        } catch (_: Exception) {
+            null
+        }
+        if (lastSong != null) {
+            playSong(lastSong)
+        }
+    }
+
+    /**
+     * Handles Next from the home screen widget: disabled during Jam sessions;
+     * advances active queue or fetches a related song for the current/last-played track
+     * instead of walking older listening history.
+     */
+    suspend fun skipToNextFromWidget() = withContext(Dispatchers.Main) {
+        if (_isInJamSession.value || isWidgetNextInFlight) return@withContext
+        isWidgetNextInFlight = true
+        try {
+            val ctrl = ensureControllerReady()
+            if (_playbackState.value.currentSong != null && ctrl?.currentMediaItem != null) {
+                skipToNext(isAutoSkip = false)
+                return@withContext
+            }
+            val lastSong = try {
+                withContext(Dispatchers.IO) { recentlyPlayedRepository.getRecentSongsList().firstOrNull() }
+            } catch (_: Exception) {
+                null
+            } ?: return@withContext
+
+            if (!networkMonitor.isOnline.value) {
+                playSong(lastSong)
+                return@withContext
+            }
+
+            val related = try {
+                withContext(Dispatchers.IO) {
+                    val res = repository.getRelatedSongs(
+                        songId = lastSong.id,
+                        provider = lastSong.providerId,
+                        title = lastSong.title,
+                        artist = lastSong.primaryArtistName,
+                        limit = 10
+                    )
+                    if (res is AppResult.Success) {
+                        SongDeduplicator.filterDuplicateSongs(
+                            incoming = res.data,
+                            existing = listOf(lastSong),
+                            sessionHistoryIds = sessionPlayedIds
+                        )
+                    } else {
+                        emptyList()
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            if (related.isNotEmpty()) {
+                activeRadioArtist = null
+                sourcePlaylist = null
+                nextSourceIndex = 0
+                unshuffledQueue = null
+                lastPrefetchedNextId = null
+                _recommendedSongIds.value = related.map { it.id }.toSet()
+                _queue.value = listOf(lastSong) + related
+                _currentIndex.value = 1
+                val target = related.first()
+                sessionPlayedIds.add(target.id)
+                loadAndPlay(target)
+            } else {
+                playSong(lastSong)
+            }
+        } finally {
+            isWidgetNextInFlight = false
+        }
+    }
+
+    suspend fun skipToPreviousFromWidget() = withContext(Dispatchers.Main) {
+        if (_isInJamSession.value) return@withContext
+        val ctrl = ensureControllerReady()
+        if (_playbackState.value.currentSong != null && ctrl?.currentMediaItem != null) {
+            skipToPrevious()
+            return@withContext
+        }
+        val lastSong = try {
+            withContext(Dispatchers.IO) { recentlyPlayedRepository.getRecentSongsList().firstOrNull() }
+        } catch (_: Exception) {
+            null
+        }
+        if (lastSong != null) {
+            playSong(lastSong)
+        }
     }
 
     private fun syncStateFromController(ctrl: MediaController) {
@@ -431,6 +603,9 @@ class MusicPlayerManager @Inject constructor(
         fetchLyrics(song)
 
         scope.launch {
+            // Bind MediaController immediately while still inside any widget broadcast window
+            ensureControllerReady()
+
             // Record recently played history in Room
             try {
                 recentlyPlayedRepository.recordPlay(song)
@@ -448,6 +623,7 @@ class MusicPlayerManager @Inject constructor(
                 } else {
                     "https://audio.cache/${song.id}.mp4"
                 }
+                ensureControllerReady()
                 playMediaUri(song, streamUri, initialPositionMs, playWhenReady)
                 return@launch
             }
@@ -573,6 +749,7 @@ class MusicPlayerManager @Inject constructor(
                 streamCacheStorage.saveStreamUri(song.id, finalUri)
 
                 // 6. Play media item
+                ensureControllerReady()
                 playMediaUri(song, finalUri, initialPositionMs, playWhenReady)
 
             } catch (e: Exception) {
@@ -628,17 +805,24 @@ class MusicPlayerManager @Inject constructor(
             .setMediaMetadata(mediaMetadata)
             .build()
 
-        controller?.apply {
-            setMediaItem(mediaItem)
-            if (initialPositionMs > 0L) {
-                seekTo(initialPositionMs)
+        try {
+            controller?.apply {
+                setMediaItem(mediaItem)
+                if (initialPositionMs > 0L) {
+                    seekTo(initialPositionMs)
+                }
+                prepare()
+                if (playWhenReady) {
+                    play()
+                } else {
+                    pause()
+                }
             }
-            prepare()
-            if (playWhenReady) {
-                play()
-            } else {
-                pause()
-            }
+        } catch (e: IllegalStateException) {
+            // Guards ForegroundServiceStartNotAllowedException on Android 12+ background starts
+            stopPositionTracking()
+            _playbackState.update { it.copy(isPlaying = false, error = "Open Synq to start playback") }
+            return
         }
 
         if (playWhenReady) {
@@ -676,11 +860,17 @@ class MusicPlayerManager @Inject constructor(
         }
     }
 
-    private fun prefetchAutoplayRecommendations(seedSong: Song) {
+    private fun prefetchAutoplayRecommendations(seedSong: Song, playNextWhenReady: Boolean = false) {
         if (jamInterceptor != null) return // Server owns recommendations during Jam
         if (activeRadioArtist != null) return // Never add third-party songs during Artist Radio
-        if (isFetchingRecommendations) return
+        if (isFetchingRecommendations) {
+            if (playNextWhenReady) {
+                pendingAutoAdvanceOnPrefetch = true
+            }
+            return
+        }
         isFetchingRecommendations = true
+        pendingAutoAdvanceOnPrefetch = playNextWhenReady
         scope.launch {
             try {
                 val res = repository.getRelatedSongs(
@@ -699,7 +889,8 @@ class MusicPlayerManager @Inject constructor(
                         sessionHistoryIds = sessionPlayedIds
                     )
                     if (unique.isNotEmpty()) {
-                        val wasAtEnd = _currentIndex.value >= currentList.size - 1 && !_playbackState.value.isPlaying
+                        val wasAtEnd = _currentIndex.value >= currentList.size - 1 &&
+                            (pendingAutoAdvanceOnPrefetch || !_playbackState.value.isPlaying)
                         _recommendedSongIds.update { it + unique.map { s -> s.id } }
                         _queue.update { it + unique }
                         if (wasAtEnd && currentList.isNotEmpty()) {
@@ -714,6 +905,7 @@ class MusicPlayerManager @Inject constructor(
             } catch (_: Exception) {
             } finally {
                 isFetchingRecommendations = false
+                pendingAutoAdvanceOnPrefetch = false
             }
         }
     }
@@ -904,7 +1096,7 @@ class MusicPlayerManager @Inject constructor(
             // Playlist completely ended, fall back to autoplay recommendations
             val curr = playbackState.value.currentSong
             if (curr != null && activeRadioArtist == null) {
-                prefetchAutoplayRecommendations(curr)
+                prefetchAutoplayRecommendations(curr, playNextWhenReady = !isAutoSkip)
             }
         }
     }

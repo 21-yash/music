@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">Synq</string>
+    <string name="music_widget_name">Synq Music</string>
+    <string name="music_widget_description">Control music playback or quickly resume your last played track.</string>
+    <string name="sports_widget_name">Synq Live Cricket</string>
+    <string name="sports_widget_description">Follow live and upcoming cricket matches for your teams.</string>
 </resources>

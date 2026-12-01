@@ -102,6 +102,7 @@ private fun MainAppContent(
     val songForPlaylistAdd by rootViewModel.songForPlaylistAdd.collectAsState()
     val likedSongIds by rootViewModel.likedSongIds.collectAsState()
     val pendingMatchId by rootViewModel.pendingMatchNavigationId.collectAsState()
+    val pendingOpenPlayer by rootViewModel.pendingOpenPlayer.collectAsState()
     val isSportsEnabled by rootViewModel.isSportsEnabled.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
     
@@ -117,6 +118,19 @@ private fun MainAppContent(
                 }
             }
             rootViewModel.consumePendingMatchNavigation()
+        }
+    }
+
+    LaunchedEffect(pendingOpenPlayer, playbackState.currentSong) {
+        if (pendingOpenPlayer) {
+            if (playbackState.currentSong != null) {
+                showFullPlayer = true
+            } else {
+                navController.navigate(Screen.Music.route) {
+                    launchSingleTop = true
+                }
+            }
+            rootViewModel.consumePendingOpenPlayer()
         }
     }
 

@@ -48,6 +48,15 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+# Keep widget snapshot models used with kotlinx.serialization
+-keep,includedescriptorclasses class com.synq.widgets.**$$serializer { *; }
+-keepclassmembers class com.synq.widgets.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.synq.widgets.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
 # Retrofit & OkHttp
 -keepattributes Signature
 -keepattributes Exceptions

@@ -109,6 +109,9 @@ class RootViewModel @Inject constructor(
     private val _pendingMatchNavigationId = MutableStateFlow<String?>(null)
     val pendingMatchNavigationId: StateFlow<String?> = _pendingMatchNavigationId.asStateFlow()
 
+    private val _pendingOpenPlayer = MutableStateFlow(false)
+    val pendingOpenPlayer: StateFlow<Boolean> = _pendingOpenPlayer.asStateFlow()
+
     fun onNotificationMatchId(matchId: String?) {
         if (!matchId.isNullOrBlank()) {
             _pendingMatchNavigationId.value = matchId
@@ -117,6 +120,14 @@ class RootViewModel @Inject constructor(
 
     fun consumePendingMatchNavigation() {
         _pendingMatchNavigationId.value = null
+    }
+
+    fun onOpenPlayerRequested() {
+        _pendingOpenPlayer.value = true
+    }
+
+    fun consumePendingOpenPlayer() {
+        _pendingOpenPlayer.value = false
     }
 
     fun loadUserProfile() {
