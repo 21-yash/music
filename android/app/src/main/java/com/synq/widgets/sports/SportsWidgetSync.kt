@@ -10,18 +10,23 @@ import com.synq.data.repository.FollowedTeamRepository
 import com.synq.features.sports.domain.model.MatchDetails
 import com.synq.features.sports.domain.model.MatchSummary
 import com.synq.features.sports.domain.repository.SportsRepository
+import com.synq.widgets.WidgetPresence
 import com.synq.widgets.WidgetStateStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -38,19 +43,28 @@ class SportsWidgetSync @Inject constructor(
     private val themePreferences: ThemePreferences,
     private val tokenStorage: TokenStorage,
     private val stateStore: WidgetStateStore,
+    private val widgetPresence: WidgetPresence,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val refreshMutex = Mutex()
+    private val uiUpdateMutex = Mutex()
+    private var lastUiUpdateAtMs = 0L
+    private var pendingUiUpdateJob: Job? = null
 
-    @Volatile
-    private var started = false
+    private val started = AtomicBoolean(false)
+
+    companion object {
+        private const val UI_DEBOUNCE_MS = 2_000L
+    }
+
+    fun hasActiveWidgets(): Boolean = widgetPresence.hasSportsWidgetsFast()
 
     fun start() {
-        if (started) return
-        started = true
+        if (!started.compareAndSet(false, true)) return
 
         // Clear any stale spinner left behind by a previous process kill
         scope.launch {
+            if (!widgetPresence.hasSportsWidgetsFast()) return@launch
             val current = stateStore.readSportsState()
             if (current.isRefreshing) {
                 stateStore.updateSportsState { it.copy(isRefreshing = false) }
@@ -63,6 +77,7 @@ class SportsWidgetSync @Inject constructor(
             tokenStorage.isLoggedIn
                 .distinctUntilChanged()
                 .collect { loggedIn ->
+                    if (!widgetPresence.hasSportsWidgetsFast()) return@collect
                     if (!loggedIn) {
                         stateStore.clearSportsState()
                         updateWidgetUi()
@@ -75,7 +90,10 @@ class SportsWidgetSync @Inject constructor(
             themePreferences.isDarkTheme
                 .drop(1)
                 .distinctUntilChanged()
-                .collect { updateWidgetUi() }
+                .collect {
+                    if (!widgetPresence.hasSportsWidgetsFast()) return@collect
+                    updateWidgetUi()
+                }
         }
 
         // Update widget immediately when user toggles Sports feature flag
@@ -84,6 +102,7 @@ class SportsWidgetSync @Inject constructor(
                 .drop(1)
                 .distinctUntilChanged()
                 .collect { enabled ->
+                    if (!widgetPresence.hasSportsWidgetsFast()) return@collect
                     stateStore.updateSportsState { current ->
                         current.copy(isSportsDisabled = !enabled, isRefreshing = false)
                     }
@@ -101,6 +120,7 @@ class SportsWidgetSync @Inject constructor(
                 .drop(1)
                 .distinctUntilChanged()
                 .collect { followed ->
+                    if (!widgetPresence.hasSportsWidgetsFast()) return@collect
                     stateStore.updateSportsState { current ->
                         if (current.availableMatches.isEmpty() && current.pinnedMatches.isEmpty()) {
                             current
@@ -127,6 +147,7 @@ class SportsWidgetSync @Inject constructor(
      * keeping both the selectable match list and any pinned matches fresh.
      */
     suspend fun refreshFromNetwork(showSpinner: Boolean = true) {
+        if (!widgetPresence.hasSportsWidgetsFast()) return
         val loggedIn = try {
             tokenStorage.isLoggedIn.first()
         } catch (_: Exception) {
@@ -275,8 +296,10 @@ class SportsWidgetSync @Inject constructor(
      * Opportunistically updates the widget from matches already fetched in [SportsViewModel].
      */
     fun updateFromMatchesAsync(matches: List<MatchSummary>) {
+        if (!widgetPresence.hasSportsWidgetsFast()) return
         if (matches.isEmpty() || !sportsPreferences.isSportsEnabled.value) return
         scope.launch {
+            if (!widgetPresence.hasSportsWidgetsFast()) return@launch
             val loggedIn = try {
                 tokenStorage.isLoggedIn.first()
             } catch (_: Exception) {
@@ -321,8 +344,9 @@ class SportsWidgetSync @Inject constructor(
      * fresh REST or Socket.IO match details.
      */
     fun updateFromMatchDetailsAsync(details: MatchDetails) {
-        if (!sportsPreferences.isSportsEnabled.value) return
+        if (!widgetPresence.hasSportsWidgetsFast() || !sportsPreferences.isSportsEnabled.value) return
         scope.launch {
+            if (!widgetPresence.hasSportsWidgetsFast()) return@launch
             val loggedIn = try {
                 tokenStorage.isLoggedIn.first()
             } catch (_: Exception) {
@@ -339,25 +363,41 @@ class SportsWidgetSync @Inject constructor(
             val isFollowed = SportsMatchSelector.isFollowedMatch(details.summary, followedTeams)
             val snap = SportsMatchSelector.toSnapshot(details, isFollowed, now)
 
+            var didChange = false
             stateStore.updateSportsState { current ->
-                val updatedAvailable = current.availableMatches.map { existing ->
-                    if (existing.matchId == snap.matchId) snap else existing
-                }
                 val isReferenced = snap.matchId in current.selectedMatchIds.values ||
-                    updatedAvailable.any { it.matchId == snap.matchId }
+                    current.availableMatches.any { it.matchId == snap.matchId }
 
                 if (!isReferenced) {
                     current
                 } else {
-                    current.copy(
-                        availableMatches = updatedAvailable,
-                        pinnedMatches = current.pinnedMatches + (snap.matchId to snap),
-                        updatedAtMs = now,
-                        errorMessage = null,
-                    )
+                    val normalizedIncoming = snap.copy(updatedAtMs = 0L)
+                    val existingAvailable = current.availableMatches.firstOrNull { it.matchId == snap.matchId }
+                    val existingPinned = current.pinnedMatches[snap.matchId]
+                    val availableMatchesSame = existingAvailable == null ||
+                        existingAvailable.copy(updatedAtMs = 0L) == normalizedIncoming
+                    val pinnedSame = existingPinned != null &&
+                        existingPinned.copy(updatedAtMs = 0L) == normalizedIncoming
+
+                    if (availableMatchesSame && pinnedSame) {
+                        current
+                    } else {
+                        didChange = true
+                        val updatedAvailable = current.availableMatches.map { existing ->
+                            if (existing.matchId == snap.matchId) snap else existing
+                        }
+                        current.copy(
+                            availableMatches = updatedAvailable,
+                            pinnedMatches = current.pinnedMatches + (snap.matchId to snap),
+                            updatedAtMs = now,
+                            errorMessage = null,
+                        )
+                    }
                 }
             }
-            updateWidgetUi()
+            if (didChange) {
+                scheduleDebouncedWidgetUiUpdate()
+            }
         }
     }
 
@@ -390,7 +430,36 @@ class SportsWidgetSync @Inject constructor(
         }
     }
 
+    private suspend fun scheduleDebouncedWidgetUiUpdate() {
+        uiUpdateMutex.withLock {
+            val now = System.currentTimeMillis()
+            val elapsed = now - lastUiUpdateAtMs
+            if (elapsed >= UI_DEBOUNCE_MS && pendingUiUpdateJob?.isActive != true) {
+                lastUiUpdateAtMs = now
+                performWidgetUpdateAll()
+            } else if (pendingUiUpdateJob?.isActive != true) {
+                val waitMs = (UI_DEBOUNCE_MS - elapsed).coerceAtLeast(100L)
+                pendingUiUpdateJob = scope.launch {
+                    delay(waitMs)
+                    uiUpdateMutex.withLock {
+                        lastUiUpdateAtMs = System.currentTimeMillis()
+                    }
+                    performWidgetUpdateAll()
+                }
+            }
+        }
+    }
+
     private suspend fun updateWidgetUi() {
+        uiUpdateMutex.withLock {
+            pendingUiUpdateJob?.cancel()
+            pendingUiUpdateJob = null
+            lastUiUpdateAtMs = System.currentTimeMillis()
+        }
+        performWidgetUpdateAll()
+    }
+
+    private suspend fun performWidgetUpdateAll() {
         try {
             SportsGlanceWidget().updateAll(context)
         } catch (_: Exception) {

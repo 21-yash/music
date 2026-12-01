@@ -57,10 +57,12 @@ class SynqFirebaseMessagingService : FirebaseMessagingService() {
         val eventType = data["eventType"] ?: ""
 
         // Keep live sports home widget updated when a match notification arrives
-        serviceScope.launch {
-            try {
-                sportsWidgetSync.refreshFromNetwork()
-            } catch (_: Exception) {
+        if (sportsWidgetSync.hasActiveWidgets()) {
+            serviceScope.launch {
+                try {
+                    sportsWidgetSync.refreshFromNetwork()
+                } catch (_: Exception) {
+                }
             }
         }
 

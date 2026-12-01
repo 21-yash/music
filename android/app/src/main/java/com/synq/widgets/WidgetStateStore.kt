@@ -90,7 +90,9 @@ class WidgetStateStore @Inject constructor(
         context.widgetDataStore.edit { prefs ->
             val current = decodeSports(prefs[KEY_SPORTS_STATE])
             updated = transform(current)
-            prefs[KEY_SPORTS_STATE] = json.encodeToString(updated)
+            if (updated != current) {
+                prefs[KEY_SPORTS_STATE] = json.encodeToString(updated)
+            }
         }
         return updated
     }

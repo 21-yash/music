@@ -24,6 +24,7 @@ interface WidgetEntryPoint {
     fun sportsPreferences(): SportsPreferences
     fun tokenStorage(): TokenStorage
     fun widgetStateStore(): WidgetStateStore
+    fun widgetPresence(): WidgetPresence
     fun musicWidgetSync(): MusicWidgetSync
     fun sportsWidgetSync(): SportsWidgetSync
 }

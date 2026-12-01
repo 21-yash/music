@@ -12,6 +12,7 @@ import com.synq.data.local.TokenStorage
 import com.synq.data.repository.RecentlyPlayedRepository
 import com.synq.features.music.domain.model.Song
 import com.synq.features.music.playback.MusicPlayerManager
+import com.synq.widgets.WidgetPresence
 import com.synq.widgets.WidgetStateStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -37,16 +39,15 @@ class MusicWidgetSync @Inject constructor(
     private val themePreferences: ThemePreferences,
     private val tokenStorage: TokenStorage,
     private val stateStore: WidgetStateStore,
+    private val widgetPresence: WidgetPresence,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val imageLoader by lazy { ImageLoader(context) }
 
-    @Volatile
-    private var started = false
+    private val started = AtomicBoolean(false)
 
     fun start() {
-        if (started) return
-        started = true
+        if (!started.compareAndSet(false, true)) return
 
         // Observe track, play/pause, or Jam-session transitions only (ignore 250ms position ticks)
         scope.launch {
@@ -66,6 +67,7 @@ class MusicWidgetSync @Inject constructor(
             }
                 .distinctUntilChanged()
                 .collect { key ->
+                    if (!widgetPresence.hasMusicWidgetsFast()) return@collect
                     val loggedIn = try {
                         tokenStorage.isLoggedIn.first()
                     } catch (_: Exception) {
@@ -85,6 +87,7 @@ class MusicWidgetSync @Inject constructor(
             tokenStorage.isLoggedIn
                 .distinctUntilChanged()
                 .collect { loggedIn ->
+                    if (!widgetPresence.hasMusicWidgetsFast()) return@collect
                     if (!loggedIn) {
                         stateStore.clearMusicSnapshot()
                         try {
@@ -103,6 +106,7 @@ class MusicWidgetSync @Inject constructor(
                 .drop(1)
                 .distinctUntilChanged()
                 .collect {
+                    if (!widgetPresence.hasMusicWidgetsFast()) return@collect
                     try {
                         MusicGlanceWidget().updateAll(context)
                     } catch (_: Exception) {
@@ -112,6 +116,7 @@ class MusicWidgetSync @Inject constructor(
     }
 
     suspend fun refreshFromCurrentState() {
+        if (!widgetPresence.hasMusicWidgetsFast()) return
         val isLoggedIn = try {
             tokenStorage.isLoggedIn.first()
         } catch (_: Exception) {

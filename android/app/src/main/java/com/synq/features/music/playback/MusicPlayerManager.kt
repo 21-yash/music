@@ -186,10 +186,15 @@ class MusicPlayerManager @Inject constructor(
             scope.launch(Dispatchers.IO) {
                 try {
                     val warmStartTime = SystemClock.elapsedRealtime()
-                    extractYouTubeStream("dQw4w9WgXcQ", reason = "warmup")
-                    val duration = SystemClock.elapsedRealtime() - warmStartTime
-                    safeLogI("PlayTiming", "NewPipe warm-up completed in $duration ms")
+                    val stream = extractYouTubeStream("dQw4w9WgXcQ", reason = "warmup")
+                    if (stream == null) {
+                        isNewPipeWarmedUp.set(false)
+                    } else {
+                        val duration = SystemClock.elapsedRealtime() - warmStartTime
+                        safeLogI("PlayTiming", "NewPipe warm-up completed in $duration ms")
+                    }
                 } catch (e: Exception) {
+                    isNewPipeWarmedUp.set(false)
                     safeLogW("PlayTiming", "NewPipe warm-up failed: ${e.message}")
                 }
             }

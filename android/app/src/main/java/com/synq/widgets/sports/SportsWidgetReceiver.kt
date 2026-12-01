@@ -1,15 +1,12 @@
 package com.synq.widgets.sports
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
-import androidx.glance.GlanceId
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import com.synq.widgets.WidgetEntryPoint
+import com.synq.widgets.runGoAsync
 import dagger.hilt.android.EntryPointAccessors
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 class SportsWidgetReceiver : GlanceAppWidgetReceiver() {
 
@@ -17,30 +14,60 @@ class SportsWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try {
-                val entryPoint = EntryPointAccessors.fromApplication(
-                    context.applicationContext,
-                    WidgetEntryPoint::class.java
-                )
+        runGoAsync {
+            val entryPoint = EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                WidgetEntryPoint::class.java
+            )
+            entryPoint.widgetPresence().setSportsActive(true)
+            val sync = entryPoint.sportsWidgetSync()
+            sync.start()
+            sync.refreshFromNetwork()
+        }
+    }
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+    ) {
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+        runGoAsync {
+            val entryPoint = EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                WidgetEntryPoint::class.java
+            )
+            val hasWidgets = appWidgetIds.isNotEmpty() || entryPoint.widgetPresence().hasSportsWidgets()
+            entryPoint.widgetPresence().setSportsActive(hasWidgets)
+            if (hasWidgets) {
                 entryPoint.sportsWidgetSync().start()
-                entryPoint.sportsWidgetSync().refreshFromNetwork()
-            } catch (_: Exception) {
             }
         }
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try {
-                val entryPoint = EntryPointAccessors.fromApplication(
-                    context.applicationContext,
-                    WidgetEntryPoint::class.java
-                )
-                entryPoint.sportsWidgetSync().onWidgetsDeleted(appWidgetIds)
-            } catch (_: Exception) {
+        runGoAsync {
+            val entryPoint = EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                WidgetEntryPoint::class.java
+            )
+            entryPoint.sportsWidgetSync().onWidgetsDeleted(appWidgetIds)
+            if (!entryPoint.widgetPresence().hasSportsWidgets()) {
+                entryPoint.widgetStateStore().clearSportsState()
             }
+        }
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        runGoAsync {
+            val entryPoint = EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                WidgetEntryPoint::class.java
+            )
+            entryPoint.widgetPresence().setSportsActive(false)
+            entryPoint.widgetStateStore().clearSportsState()
         }
     }
 }

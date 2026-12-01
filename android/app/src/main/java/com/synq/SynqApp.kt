@@ -6,8 +6,13 @@ import androidx.work.Configuration
 import com.synq.core.network.NetworkMonitor
 import com.synq.data.remote.api.NewPipeDownloader
 import com.synq.features.sports.notifications.NotificationChannels
+import com.synq.widgets.WidgetPresence
 import com.synq.workers.SyncManager
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
 import javax.inject.Inject
@@ -29,10 +34,15 @@ class SynqApp : Application(), Configuration.Provider {
     lateinit var networkMonitor: NetworkMonitor
 
     @Inject
-    lateinit var musicWidgetSync: com.synq.widgets.music.MusicWidgetSync
+    lateinit var widgetPresence: WidgetPresence
 
     @Inject
-    lateinit var sportsWidgetSync: com.synq.widgets.sports.SportsWidgetSync
+    lateinit var musicWidgetSync: dagger.Lazy<com.synq.widgets.music.MusicWidgetSync>
+
+    @Inject
+    lateinit var sportsWidgetSync: dagger.Lazy<com.synq.widgets.sports.SportsWidgetSync>
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -58,9 +68,15 @@ class SynqApp : Application(), Configuration.Provider {
         networkMonitor.startMonitoring()
         SyncManager.schedulePeriodicSync(this)
 
-        // Start Glance widget observers
-        musicWidgetSync.start()
-        sportsWidgetSync.start()
+        // Start Glance widget observers only when widgets of that type are actually placed
+        appScope.launch {
+            if (widgetPresence.hasMusicWidgets()) {
+                musicWidgetSync.get().start()
+            }
+            if (widgetPresence.hasSportsWidgets()) {
+                sportsWidgetSync.get().start()
+            }
+        }
     }
 }
 
