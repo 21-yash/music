@@ -104,7 +104,7 @@ class SportsViewModel @Inject constructor(
                 }
             } finally {
                 inFlightTeamToggles.remove(teamKey)
-                sportsWidgetSync.updateFromMatchesAsync(_uiState.value.matches)
+                sportsWidgetSync.updateFromMatchesAsync(_uiState.value.matches, filter = null)
             }
         }
     }
@@ -124,7 +124,7 @@ class SportsViewModel @Inject constructor(
                         _uiState.update {
                             it.copy(isLoading = false, error = null, errorType = null, matches = matches)
                         }
-                        sportsWidgetSync.updateFromMatchesAsync(matches)
+                        sportsWidgetSync.updateFromMatchesAsync(matches, filter = filter)
                     },
                     onFailure = { error ->
                         val appError = (error as? AppErrorException)?.appError

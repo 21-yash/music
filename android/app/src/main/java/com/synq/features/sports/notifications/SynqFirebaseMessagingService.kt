@@ -46,24 +46,38 @@ class SynqFirebaseMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
 
-        // Never surface cricket alerts if the user disabled Sports or all notifications locally
-        val localPrefs = notificationPrefsLocal.preferences.value
-        if (!sportsPreferences.isSportsEnabled.value || !localPrefs.enabled) {
+        // Never surface cricket alerts or update sports widget if the user disabled Sports
+        if (!sportsPreferences.isSportsEnabled.value) {
             return
         }
 
         val data = message.data
         val matchId = data["matchId"]?.takeIf { it.isNotBlank() } ?: return
         val eventType = data["eventType"] ?: ""
+        val title = data["title"]?.takeIf { it.isNotBlank() }
+            ?: message.notification?.title
+            ?: "Match Update"
+        val body = data["body"]?.takeIf { it.isNotBlank() }
+            ?: message.notification?.body
+            ?: ""
 
-        // Keep live sports home widget updated when a match notification arrives
+        // Keep live sports home widget updated independently of notification-category toggles
         if (sportsWidgetSync.hasActiveWidgets()) {
-            serviceScope.launch {
-                try {
-                    sportsWidgetSync.refreshFromNetwork()
-                } catch (_: Exception) {
-                }
+            if (eventType == "match_concluded") {
+                sportsWidgetSync.applyPushEventAsync(
+                    matchId = matchId,
+                    eventType = eventType,
+                    title = title,
+                    body = body,
+                )
+            } else {
+                sportsWidgetSync.enqueuePushRefresh()
             }
+        }
+
+        val localPrefs = notificationPrefsLocal.preferences.value
+        if (!localPrefs.enabled) {
+            return
         }
 
         // Respect per-category local toggles immediately too
@@ -97,13 +111,6 @@ class SynqFirebaseMessagingService : FirebaseMessagingService() {
         } else {
             NotificationChannels.CHANNEL_MATCH_LIFECYCLE
         }
-
-        val title = data["title"]?.takeIf { it.isNotBlank() }
-            ?: message.notification?.title
-            ?: "Match Update"
-        val body = data["body"]?.takeIf { it.isNotBlank() }
-            ?: message.notification?.body
-            ?: ""
 
         val intent = Intent(this, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW

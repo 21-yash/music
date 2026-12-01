@@ -157,6 +157,10 @@ object SportsMatchSelector {
             isFollowedMatch = isFollowed,
             team1Short = team1Label,
             team2Short = team2Label,
+            team1Id = match.team1.id,
+            team2Id = match.team2.id,
+            team1Name = match.team1.name,
+            team2Name = match.team2.name,
             team1Score = match.team1Score?.takeIf { it.isNotBlank() },
             team2Score = match.team2Score?.takeIf { it.isNotBlank() },
             status = match.status.ifBlank {

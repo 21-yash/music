@@ -1,10 +1,12 @@
 package com.synq.widgets.sports
 
 import android.content.Context
+import android.content.Intent
 import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.action.ActionCallback
+import com.synq.MainActivity
 import com.synq.widgets.WidgetEntryPoint
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.flow.first
@@ -36,7 +38,15 @@ class RefreshSportsWidgetAction : ActionCallback {
         } catch (_: Exception) {
             false
         }
-        if (!loggedIn) return
+        if (!loggedIn) {
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            context.startActivity(launchIntent)
+            return
+        }
         entryPoint.sportsWidgetSync().start()
         entryPoint.sportsWidgetSync().refreshFromNetwork(showSpinner = true)
     }

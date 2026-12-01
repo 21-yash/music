@@ -2,6 +2,11 @@ package com.synq.widgets.sports
 
 import android.content.Context
 import androidx.glance.appwidget.updateAll
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import com.synq.data.local.SportsPreferences
 import com.synq.data.local.ThemePreferences
 import com.synq.data.local.TokenStorage
@@ -13,11 +18,16 @@ import com.synq.features.sports.domain.repository.SportsRepository
 import com.synq.widgets.WidgetPresence
 import com.synq.widgets.WidgetStateStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -26,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -55,6 +66,8 @@ class SportsWidgetSync @Inject constructor(
 
     companion object {
         private const val UI_DEBOUNCE_MS = 2_000L
+        private const val NETWORK_REFRESH_TIMEOUT_MS = 8_000L
+        private const val UNIQUE_PUSH_REFRESH_WORK = "sports_widget_push_refresh"
     }
 
     fun hasActiveWidgets(): Boolean = widgetPresence.hasSportsWidgetsFast()
@@ -122,20 +135,7 @@ class SportsWidgetSync @Inject constructor(
                 .collect { followed ->
                     if (!widgetPresence.hasSportsWidgetsFast()) return@collect
                     stateStore.updateSportsState { current ->
-                        if (current.availableMatches.isEmpty() && current.pinnedMatches.isEmpty()) {
-                            current
-                        } else {
-                            val updatedAvailable = current.availableMatches
-                                .map { it.copy(isFollowedMatch = isSnapshotFollowed(it, followed)) }
-                                .sortedByDescending { it.isFollowedMatch }
-                            val updatedPinned = current.pinnedMatches.mapValues { (_, snap) ->
-                                snap.copy(isFollowedMatch = isSnapshotFollowed(snap, followed))
-                            }
-                            current.copy(
-                                availableMatches = updatedAvailable,
-                                pinnedMatches = updatedPinned,
-                            )
-                        }
+                        SportsWidgetReducers.applyFollowUpdate(current, followed)
                     }
                     updateWidgetUi()
                 }
@@ -148,8 +148,11 @@ class SportsWidgetSync @Inject constructor(
      */
     suspend fun refreshFromNetwork(showSpinner: Boolean = true) {
         if (!widgetPresence.hasSportsWidgetsFast()) return
+
         val loggedIn = try {
             tokenStorage.isLoggedIn.first()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             false
         }
@@ -173,74 +176,91 @@ class SportsWidgetSync @Inject constructor(
                 updateWidgetUi()
             }
 
-            val followedTeams = try {
-                followedTeamRepository.followedTeams.first()
-            } catch (_: Exception) {
-                emptyList()
-            }
+            val initialSelectedIds = stateStore.readSportsState().selectedMatchIds.values.toSet()
 
-            val collectedMatches = mutableListOf<MatchSummary>()
-            var hadError = false
+            val payload = withTimeout(NETWORK_REFRESH_TIMEOUT_MS) {
+                val followedTeams = try {
+                    followedTeamRepository.followedTeams.first()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
 
-            fetchFilterOnce("live").fold(
-                onSuccess = { collectedMatches += it },
-                onFailure = { hadError = true }
-            )
+                val liveResult = fetchFilterOnce("live")
+                if (liveResult.isFailure) {
+                    return@withTimeout RefreshNetworkOutcome.Failed
+                }
 
-            val hasLive = collectedMatches.any { SportsMatchSelector.isMatchLive(it) }
-            if (!hasLive) {
-                fetchFilterOnce("upcoming").fold(
-                    onSuccess = { collectedMatches += it },
-                    onFailure = { if (collectedMatches.isEmpty()) hadError = true }
+                val liveMatches = liveResult.getOrDefault(emptyList())
+                val hasLive = liveMatches.any { SportsMatchSelector.isMatchLive(it) }
+                val collectedMatches = if (hasLive) {
+                    liveMatches
+                } else {
+                    val upcomingResult = fetchFilterOnce("upcoming")
+                    if (upcomingResult.isFailure) {
+                        return@withTimeout RefreshNetworkOutcome.Failed
+                    }
+                    liveMatches + upcomingResult.getOrDefault(emptyList())
+                }
+
+                val now = System.currentTimeMillis()
+                val picker = SportsMatchSelector.selectPickerMatches(collectedMatches, followedTeams, now)
+
+                // Only fetch match details for selected matches that are missing from the picker list
+                val missingSelectedIds = initialSelectedIds.filter { selectedId ->
+                    picker.matches.none { it.matchId == selectedId }
+                }
+                val fetchedSelectedSnapshots = if (missingSelectedIds.isEmpty()) {
+                    emptyMap()
+                } else {
+                    coroutineScope {
+                        missingSelectedIds.map { selectedId ->
+                            async {
+                                selectedId to fetchMatchDetailsOnce(selectedId)?.let { details ->
+                                    val isFollowed = SportsMatchSelector.isFollowedMatch(details.summary, followedTeams)
+                                    SportsMatchSelector.toSnapshot(details, isFollowed, now)
+                                }
+                            }
+                        }.awaitAll()
+                            .mapNotNull { (id, snap) -> snap?.let { id to it } }
+                            .toMap()
+                    }
+                }
+
+                RefreshNetworkOutcome.Success(
+                    picker = picker,
+                    fetchedSelectedSnapshots = fetchedSelectedSnapshots,
+                    followedTeams = followedTeams,
+                    nowMs = now,
                 )
             }
 
-            val now = System.currentTimeMillis()
-            val picker = SportsMatchSelector.selectPickerMatches(collectedMatches, followedTeams, now)
-
-            val currentState = stateStore.readSportsState()
-            val updatedPinned = currentState.pinnedMatches.toMutableMap()
-            picker.matches.forEach { snap -> updatedPinned[snap.matchId] = snap }
-
-            // Keep any user-selected match up to date even if it just moved out of live/upcoming
-            val activeSelectedIds = currentState.selectedMatchIds.values.toSet()
-            for (selectedId in activeSelectedIds) {
-                if (picker.matches.none { it.matchId == selectedId }) {
-                    fetchMatchDetailsOnce(selectedId)?.let { details ->
-                        val isFollowed = SportsMatchSelector.isFollowedMatch(details.summary, followedTeams)
-                        updatedPinned[selectedId] = SportsMatchSelector.toSnapshot(details, isFollowed, now)
+            when (payload) {
+                is RefreshNetworkOutcome.Failed -> {
+                    stateStore.updateSportsState { SportsWidgetReducers.applyLiveFetchError(it) }
+                }
+                is RefreshNetworkOutcome.Success -> {
+                    stateStore.updateSportsState { latest ->
+                        SportsWidgetReducers.applyNetworkRefresh(
+                            latest = latest,
+                            picker = payload.picker,
+                            fetchedSelectedSnapshots = payload.fetchedSelectedSnapshots,
+                            followedTeams = payload.followedTeams,
+                            nowMs = payload.nowMs,
+                        )
                     }
                 }
             }
-
-            // Prune stale pinned entries that are no longer selected or in the active picker list
-            val keepIds = activeSelectedIds + picker.matches.map { it.matchId }
-            val prunedPinned = updatedPinned.filterKeys { it in keepIds }
-
-            stateStore.updateSportsState { state ->
-                if (hadError && picker.matches.isEmpty()) {
-                    state.copy(
-                        isRefreshing = false,
-                        isSportsDisabled = false,
-                        errorMessage = "Tap refresh to retry",
-                    )
-                } else {
-                    state.copy(
-                        availableMatches = picker.matches,
-                        availableListKind = picker.kind,
-                        pinnedMatches = prunedPinned,
-                        isRefreshing = false,
-                        isSportsDisabled = false,
-                        errorMessage = null,
-                        updatedAtMs = now,
-                    )
-                }
+        } catch (_: TimeoutCancellationException) {
+            withContext(NonCancellable) {
+                stateStore.updateSportsState { SportsWidgetReducers.applyGenericRefreshError(it) }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             withContext(NonCancellable) {
-                stateStore.updateSportsState {
-                    it.copy(isRefreshing = false, errorMessage = "Tap refresh to retry")
-                }
+                stateStore.updateSportsState { SportsWidgetReducers.applyGenericRefreshError(it) }
             }
         } finally {
             withContext(NonCancellable) {
@@ -292,27 +312,119 @@ class SportsWidgetSync @Inject constructor(
         }
     }
 
-    /**
-     * Opportunistically updates the widget from matches already fetched in [SportsViewModel].
-     */
-    fun updateFromMatchesAsync(matches: List<MatchSummary>) {
-        if (!widgetPresence.hasSportsWidgetsFast()) return
-        if (matches.isEmpty() || !sportsPreferences.isSportsEnabled.value) return
+    fun applyPushEventAsync(
+        matchId: String,
+        eventType: String,
+        title: String,
+        body: String,
+    ) {
+        if (!widgetPresence.hasSportsWidgetsFast() || !sportsPreferences.isSportsEnabled.value) return
         scope.launch {
-            if (!widgetPresence.hasSportsWidgetsFast()) return@launch
+            applyPushEvent(matchId = matchId, eventType = eventType, title = title, body = body)
+        }
+    }
+
+    suspend fun applyPushEvent(
+        matchId: String,
+        eventType: String,
+        title: String,
+        body: String,
+    ) {
+        if (!widgetPresence.hasSportsWidgetsFast() || !sportsPreferences.isSportsEnabled.value) return
+        if (eventType != "match_concluded") return
+
+        val loggedIn = try {
+            tokenStorage.isLoggedIn.first()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (!loggedIn) return
+
+        val now = System.currentTimeMillis()
+        var changed = false
+        stateStore.updateSportsState { current ->
+            val next = SportsWidgetReducers.applyPushEvent(
+                state = current,
+                matchId = matchId,
+                eventType = eventType,
+                title = title,
+                body = body,
+                nowMs = now,
+            )
+            changed = next != current
+            next
+        }
+        if (changed) {
+            updateWidgetUi()
+        }
+    }
+
+    fun enqueuePushRefresh() {
+        if (!widgetPresence.hasSportsWidgetsFast() || !sportsPreferences.isSportsEnabled.value) return
+        scope.launch {
             val loggedIn = try {
                 tokenStorage.isLoggedIn.first()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 false
             }
             if (!loggedIn) return@launch
 
+            val request = OneTimeWorkRequestBuilder<SportsWidgetRefreshWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                UNIQUE_PUSH_REFRESH_WORK,
+                ExistingWorkPolicy.KEEP,
+                request
+            )
+        }
+    }
+
+    /**
+     * Opportunistically updates the widget from matches already fetched in [SportsViewModel].
+     * A successful empty `"live"` response clears the stale LIVE list and marks pinned live
+     * matches as completed; `filter == null` or non-live filters ignore empty lists.
+     */
+    fun updateFromMatchesAsync(matches: List<MatchSummary>, filter: String?) {
+        if (!widgetPresence.hasSportsWidgetsFast()) return
+        if (!sportsPreferences.isSportsEnabled.value) return
+        if (matches.isEmpty() && filter != "live") return
+
+        scope.launch {
+            if (!widgetPresence.hasSportsWidgetsFast()) return@launch
+            val loggedIn = try {
+                tokenStorage.isLoggedIn.first()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (!loggedIn) return@launch
+
+            val now = System.currentTimeMillis()
+            if (matches.isEmpty() && filter == "live") {
+                stateStore.updateSportsState { current ->
+                    SportsWidgetReducers.applyEmptyLiveResponse(current, now)
+                }
+                updateWidgetUi()
+                return@launch
+            }
+
             val followedTeams = try {
                 followedTeamRepository.followedTeams.first()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 emptyList()
             }
-            val now = System.currentTimeMillis()
             val incomingSnapshots = matches.associate { match ->
                 val isFollowed = SportsMatchSelector.isFollowedMatch(match, followedTeams)
                 match.id to SportsMatchSelector.toSnapshot(match, isFollowed, now)
@@ -320,20 +432,7 @@ class SportsWidgetSync @Inject constructor(
             val picker = SportsMatchSelector.selectPickerMatches(matches, followedTeams, now)
 
             stateStore.updateSportsState { current ->
-                val mergedPinned = (current.pinnedMatches + incomingSnapshots)
-                    .filterKeys { id -> id in current.selectedMatchIds.values || picker.matches.any { it.matchId == id } }
-
-                // Do not replace a non-empty LIVE list with an UPCOMING-only filter click
-                val shouldReplaceList = picker.matches.isNotEmpty() &&
-                    (picker.kind == "LIVE" || current.availableListKind != "LIVE")
-
-                current.copy(
-                    availableMatches = if (shouldReplaceList) picker.matches else current.availableMatches,
-                    availableListKind = if (shouldReplaceList) picker.kind else current.availableListKind,
-                    pinnedMatches = mergedPinned,
-                    updatedAtMs = now,
-                    errorMessage = null,
-                )
+                SportsWidgetReducers.applyMatchesList(current, picker, incomingSnapshots, now)
             }
             updateWidgetUi()
         }
@@ -349,6 +448,8 @@ class SportsWidgetSync @Inject constructor(
             if (!widgetPresence.hasSportsWidgetsFast()) return@launch
             val loggedIn = try {
                 tokenStorage.isLoggedIn.first()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 false
             }
@@ -356,6 +457,8 @@ class SportsWidgetSync @Inject constructor(
 
             val followedTeams = try {
                 followedTeamRepository.followedTeams.first()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 emptyList()
             }
@@ -365,35 +468,9 @@ class SportsWidgetSync @Inject constructor(
 
             var didChange = false
             stateStore.updateSportsState { current ->
-                val isReferenced = snap.matchId in current.selectedMatchIds.values ||
-                    current.availableMatches.any { it.matchId == snap.matchId }
-
-                if (!isReferenced) {
-                    current
-                } else {
-                    val normalizedIncoming = snap.copy(updatedAtMs = 0L)
-                    val existingAvailable = current.availableMatches.firstOrNull { it.matchId == snap.matchId }
-                    val existingPinned = current.pinnedMatches[snap.matchId]
-                    val availableMatchesSame = existingAvailable == null ||
-                        existingAvailable.copy(updatedAtMs = 0L) == normalizedIncoming
-                    val pinnedSame = existingPinned != null &&
-                        existingPinned.copy(updatedAtMs = 0L) == normalizedIncoming
-
-                    if (availableMatchesSame && pinnedSame) {
-                        current
-                    } else {
-                        didChange = true
-                        val updatedAvailable = current.availableMatches.map { existing ->
-                            if (existing.matchId == snap.matchId) snap else existing
-                        }
-                        current.copy(
-                            availableMatches = updatedAvailable,
-                            pinnedMatches = current.pinnedMatches + (snap.matchId to snap),
-                            updatedAtMs = now,
-                            errorMessage = null,
-                        )
-                    }
-                }
+                val (next, changed) = SportsWidgetReducers.applyMatchDetails(current, snap, now)
+                didChange = changed
+                next
             }
             if (didChange) {
                 scheduleDebouncedWidgetUiUpdate()
@@ -401,22 +478,11 @@ class SportsWidgetSync @Inject constructor(
         }
     }
 
-    private fun isSnapshotFollowed(
-        snap: SportsWidgetSnapshot,
-        followedTeams: List<FollowedTeamEntity>,
-    ): Boolean {
-        if (followedTeams.isEmpty()) return false
-        return followedTeams.any { entity ->
-            entity.shortName.equals(snap.team1Short, ignoreCase = true) ||
-                entity.shortName.equals(snap.team2Short, ignoreCase = true) ||
-                entity.teamName.equals(snap.team1Short, ignoreCase = true) ||
-                entity.teamName.equals(snap.team2Short, ignoreCase = true)
-        }
-    }
-
     private suspend fun fetchFilterOnce(filter: String): Result<List<MatchSummary>> {
         return try {
             sportsRepository.getMatches(filter).first()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -425,6 +491,8 @@ class SportsWidgetSync @Inject constructor(
     private suspend fun fetchMatchDetailsOnce(matchId: String): MatchDetails? {
         return try {
             sportsRepository.getMatchDetails(matchId).first().getOrNull()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -464,5 +532,15 @@ class SportsWidgetSync @Inject constructor(
             SportsGlanceWidget().updateAll(context)
         } catch (_: Exception) {
         }
+    }
+
+    private sealed interface RefreshNetworkOutcome {
+        data object Failed : RefreshNetworkOutcome
+        data class Success(
+            val picker: SportsMatchSelector.PickerListResult,
+            val fetchedSelectedSnapshots: Map<String, SportsWidgetSnapshot>,
+            val followedTeams: List<FollowedTeamEntity>,
+            val nowMs: Long,
+        ) : RefreshNetworkOutcome
     }
 }

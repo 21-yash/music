@@ -51,6 +51,7 @@ import com.synq.widgets.SynqWidgetTheme
 import com.synq.widgets.WidgetEntryPoint
 import com.synq.widgets.WidgetPalette
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.flow.first
 
 class SportsGlanceWidget : GlanceAppWidget() {
 
@@ -63,6 +64,7 @@ class SportsGlanceWidget : GlanceAppWidget() {
         )
         val store = entryPoint.widgetStateStore()
         val themePrefs = entryPoint.themePreferences()
+        val tokenStorage = entryPoint.tokenStorage()
 
         val widgetKey = try {
             GlanceAppWidgetManager(context).getAppWidgetId(id).toString()
@@ -72,10 +74,16 @@ class SportsGlanceWidget : GlanceAppWidget() {
 
         val initialState = store.readSportsState()
         val initialIsDark = themePrefs.isDarkTheme.value
+        val initialIsLoggedIn = try {
+            tokenStorage.isLoggedIn.first()
+        } catch (_: Exception) {
+            false
+        }
 
         provideContent {
             val state by store.sportsStateFlow.collectAsState(initial = initialState)
             val isDark by themePrefs.isDarkTheme.collectAsState(initial = initialIsDark)
+            val isLoggedIn by tokenStorage.isLoggedIn.collectAsState(initial = initialIsLoggedIn)
             val palette = SynqWidgetTheme.palette(isDark)
 
             val selectedMatch = state.resolveSelectedMatch(widgetKey)
@@ -90,6 +98,7 @@ class SportsGlanceWidget : GlanceAppWidget() {
                 state = state,
                 selectedMatch = selectedMatch,
                 showPicker = showPicker,
+                isLoggedIn = isLoggedIn,
                 palette = palette,
                 openMatchAction = openMatchAction,
                 openAppAction = openAppAction,
@@ -120,6 +129,7 @@ private fun SportsWidgetContent(
     state: SportsWidgetState,
     selectedMatch: SportsWidgetSnapshot?,
     showPicker: Boolean,
+    isLoggedIn: Boolean,
     palette: WidgetPalette,
     openMatchAction: Action,
     openAppAction: Action,
@@ -168,7 +178,9 @@ private fun SportsWidgetContent(
             Box(modifier = containerModifier.clickable(openAppAction)) {
                 EmptySportsContent(
                     palette = palette,
+                    isLoggedIn = isLoggedIn,
                     isRefreshing = state.isRefreshing,
+                    updatedAtMs = state.updatedAtMs,
                     errorMessage = state.errorMessage,
                 )
             }
@@ -399,11 +411,10 @@ private fun MatchScoreContent(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val footerStatus = when {
-                    isRefreshing -> "Refreshing scores..."
-                    globalError != null -> globalError
-                    snapshot.errorMessage != null -> snapshot.errorMessage
-                    else -> snapshot.status
+                val footerStatus = if (isRefreshing) {
+                    "Refreshing scores..."
+                } else {
+                    snapshot.status
                 }
                 Text(
                     text = footerStatus,
@@ -432,6 +443,18 @@ private fun MatchScoreContent(
                         maxLines = 1,
                     )
                 }
+            }
+            val secondaryError = if (!isRefreshing) globalError ?: snapshot.errorMessage else null
+            if (!secondaryError.isNullOrBlank()) {
+                Spacer(modifier = GlanceModifier.height(2.dp))
+                Text(
+                    text = secondaryError,
+                    style = TextStyle(
+                        color = palette.onSurfaceVariantProvider,
+                        fontSize = 10.sp,
+                    ),
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -561,7 +584,9 @@ private fun RefreshIconButton(
 @Composable
 private fun EmptySportsContent(
     palette: WidgetPalette,
+    isLoggedIn: Boolean,
     isRefreshing: Boolean,
+    updatedAtMs: Long,
     errorMessage: String?,
 ) {
     Column(
@@ -597,7 +622,9 @@ private fun EmptySportsContent(
         Text(
             text = when {
                 isRefreshing -> "Checking live and upcoming matches..."
+                !isLoggedIn -> "Sign in to Synq to see live scores"
                 errorMessage != null -> errorMessage
+                updatedAtMs == 0L -> "Tap refresh to load matches"
                 else -> "No live or upcoming matches right now"
             },
             style = TextStyle(
@@ -608,7 +635,11 @@ private fun EmptySportsContent(
         )
         Spacer(modifier = GlanceModifier.height(2.dp))
         Text(
-            text = if (isRefreshing) "Refreshing..." else "Tap refresh to check scores",
+            text = when {
+                isRefreshing -> "Refreshing..."
+                !isLoggedIn -> "Tap to sign in"
+                else -> "Tap refresh to check scores"
+            },
             style = TextStyle(
                 color = palette.sportsAccentProvider,
                 fontSize = 11.sp,
