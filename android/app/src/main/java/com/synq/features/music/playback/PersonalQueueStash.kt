@@ -8,7 +8,9 @@ data class PersonalQueueSnapshot(
     val recommendedSongIds: Set<String> = emptySet(),
     val sourcePlaylist: List<Song>? = null,
     val nextSourceIndex: Int = 0,
-    val activeRadioArtist: String? = null
+    val activeRadioArtist: String? = null,
+    val activeRadioArtistId: String? = null,
+    val activeRadioProviderId: String? = null
 )
 
 class PersonalQueueStash {
@@ -24,7 +26,9 @@ class PersonalQueueStash {
         recommendedSongIds: Set<String> = emptySet(),
         sourcePlaylist: List<Song>? = null,
         nextSourceIndex: Int = 0,
-        activeRadioArtist: String? = null
+        activeRadioArtist: String? = null,
+        activeRadioArtistId: String? = null,
+        activeRadioProviderId: String? = null
     ): Boolean {
         if (snapshot != null) return false
         snapshot = PersonalQueueSnapshot(
@@ -33,7 +37,9 @@ class PersonalQueueStash {
             recommendedSongIds = recommendedSongIds,
             sourcePlaylist = sourcePlaylist,
             nextSourceIndex = nextSourceIndex,
-            activeRadioArtist = activeRadioArtist
+            activeRadioArtist = activeRadioArtist,
+            activeRadioArtistId = activeRadioArtistId,
+            activeRadioProviderId = activeRadioProviderId
         )
         return true
     }

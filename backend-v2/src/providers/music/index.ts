@@ -2,6 +2,8 @@ export type {
   Song,
   Album,
   Artist,
+  ArtistSongsPage,
+  ArtistRadioResult,
   Playlist,
   ArtistCredit,
   AlbumRef,

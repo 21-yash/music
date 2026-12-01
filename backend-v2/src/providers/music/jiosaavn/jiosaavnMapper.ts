@@ -1,5 +1,6 @@
 import type { Song, ArtistCredit, AlbumRef } from '../types';
 import type { JioSaavnRawSong } from './jiosaavnTypes';
+import { getBaseSongTitle } from '../../../utils/musicFingerprint';
 
 /**
  * Maps raw JioSaavn API data to normalized app types.
@@ -133,12 +134,36 @@ export function extractAlbumRef(raw: JioSaavnRawSong): AlbumRef | null {
 // ─── Song mapping ───────────────────────────────────────────────────
 
 /**
+ * Normalize api_version=4 payloads where media/album/artist fields live under `more_info`.
+ */
+export function normalizeRawSong(raw: JioSaavnRawSong): JioSaavnRawSong {
+  if (!raw || !raw.more_info) return raw;
+  const m = raw.more_info;
+  return {
+    ...raw,
+    encrypted_media_url: raw.encrypted_media_url || m.encrypted_media_url,
+    media_preview_url: raw.media_preview_url || m.media_preview_url,
+    duration: raw.duration ?? m.duration,
+    album: raw.album ?? m.album,
+    albumid: raw.albumid ?? m.album_id,
+    label: raw.label ?? m.label,
+    has_lyrics: raw.has_lyrics ?? m.has_lyrics,
+    artistMap: raw.artistMap ?? m.artistMap,
+    music: raw.music ?? m.music,
+    primary_artists: raw.primary_artists ?? m.primary_artists,
+    singers: raw.singers ?? m.singers,
+    release_date: raw.release_date ?? m.release_date,
+  };
+}
+
+/**
  * Map a raw JioSaavn song object to a normalized Song.
  *
  * Returns null if the song has no playable media URL.
  */
-export function mapSong(raw: JioSaavnRawSong): Song | null {
-  if (!raw) return null;
+export function mapSong(rawInput: JioSaavnRawSong): Song | null {
+  if (!rawInput) return null;
+  const raw = normalizeRawSong(rawInput);
 
   // Must have a media URL to be playable
   if (!raw.encrypted_media_url && !raw.media_preview_url) return null;
@@ -149,9 +174,9 @@ export function mapSong(raw: JioSaavnRawSong): Song | null {
   return {
     id: raw.id,
     title,
-    artists: extractArtists(raw),
+    artists: extractArtists(raw).slice(0, 4),
     album: extractAlbumRef(raw),
-    duration: parseInt(String(raw.duration || '0'), 10),
+    duration: parseInt(String(raw.duration || '0'), 10) || 0,
     imageUrl: upgradeImageUrl(raw.image),
     year:
       raw.year || (raw.release_date ? raw.release_date.split('-')[0] : '') || '',
@@ -189,24 +214,49 @@ const VARIANT_PATTERNS = [
  *
  * Two songs with the same fingerprint are considered duplicates.
  */
-export function songFingerprint(song: Song): string {
-  let title = song.title.toLowerCase();
+function unicodeBaseTitle(title: string): string {
+  const asciiBase = getBaseSongTitle(title);
+  if (asciiBase) return asciiBase;
 
-  // Strip parenthetical info: (From "Movie"), (Official Video), etc.
-  title = title.replace(/\s*\(.*?\)\s*/g, ' ');
-  // Strip bracket info: [Official Audio], etc.
-  title = title.replace(/\s*\[.*?\]\s*/g, ' ');
-  // Remove non-alphanumeric
-  title = title.replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+  // Preserve non-Latin scripts (Devanagari, Gurmukhi, Tamil, CJK, etc.)
+  return cleanText(title)
+    .toLowerCase()
+    .replace(/\s*[\(\[\{].*?[\)\]\}]/g, '')
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function unicodeSongFingerprint(
+  title: string,
+  primaryArtist?: string,
+  fallbackId?: string,
+): string {
+  const baseTitle = unicodeBaseTitle(title);
+  if (!baseTitle) {
+    return fallbackId ? `id:${fallbackId}` : '';
+  }
+  const baseArtist = (primaryArtist || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')[0] || '';
+  return `${baseTitle}__${baseArtist}`;
+}
+
+export function songFingerprint(song: Song): string {
+  const title = unicodeBaseTitle(song.title) || `id:${song.id}`;
 
   // Use first artist for fingerprint (ignore featured artists)
   const artist = (song.artists[0]?.name || '')
     .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
+    .replace(/[^\p{L}\p{M}\p{N}]/gu, '');
 
   // Round duration to nearest 5 seconds to handle rounding differences
   // between autocomplete and search results for the same song
-  const roundedDuration = Math.round(song.duration / 5) * 5;
+  const safeDuration = Number.isFinite(song.duration) ? song.duration : 0;
+  const roundedDuration = Math.round(safeDuration / 5) * 5;
 
   return `${title}|${artist}|${roundedDuration}`;
 }
@@ -278,4 +328,98 @@ export function deduplicateAndRank(songs: Song[]): Song[] {
   return Array.from(seen.values())
     .sort((a, b) => b.score - a.score)
     .map((entry) => entry.song);
+}
+
+export function isVariantTitle(title: string): boolean {
+  return VARIANT_PATTERNS.some((p) => p.test(title));
+}
+
+export interface StationDedupOptions {
+  seedTitle?: string;
+  seedArtist?: string;
+  seedLanguage?: string;
+  excludedIds?: Set<string>;
+  topTierWindow?: number;
+  shuffleTopTier?: boolean;
+}
+
+/**
+ * Deduplicate radio/station tracks while preserving the station's relevance order.
+ * Does NOT re-rank by play count so JioSaavn webradio mood/vibe ordering stays intact.
+ * Optionally shuffles only within the top-tier window for fresh replay variety.
+ */
+export function deduplicateStationSongs(
+  songs: Song[],
+  options: StationDedupOptions = {},
+): Song[] {
+  const {
+    seedTitle,
+    seedArtist,
+    seedLanguage,
+    excludedIds,
+    topTierWindow = 12,
+    shuffleTopTier = false,
+  } = options;
+
+  const seenFingerprints = new Set<string>();
+  const seenIds = new Set<string>(excludedIds ?? []);
+
+  if (seedTitle) {
+    const seedFp = unicodeSongFingerprint(seedTitle, seedArtist);
+    if (seedFp) seenFingerprints.add(seedFp);
+  }
+
+  const sameLang: Song[] = [];
+  const otherLang: Song[] = [];
+  const variantFallback: Song[] = [];
+  const targetLang = seedLanguage?.trim().toLowerCase() || '';
+
+  for (const song of songs) {
+    if (!song?.id || seenIds.has(song.id)) continue;
+
+    const fp = unicodeSongFingerprint(song.title, song.artists[0]?.name, song.id);
+    if (!fp || seenFingerprints.has(fp)) continue;
+
+    // Never let an earlier remix/cover/lofi variant block the original version appearing later
+    if (isVariantTitle(song.title)) {
+      seenIds.add(song.id);
+      variantFallback.push(song);
+      continue;
+    }
+
+    seenIds.add(song.id);
+    seenFingerprints.add(fp);
+
+    const songLang = song.language?.trim().toLowerCase() || '';
+    if (targetLang && songLang && songLang !== targetLang) {
+      otherLang.push(song);
+    } else {
+      sameLang.push(song);
+    }
+  }
+
+  let ordered: Song[];
+  if (sameLang.length > 0 || otherLang.length > 0) {
+    ordered = [...sameLang, ...otherLang];
+  } else {
+    ordered = [];
+    for (const v of variantFallback) {
+      const fp = unicodeSongFingerprint(v.title, v.artists[0]?.name, v.id);
+      if (!fp || seenFingerprints.has(fp)) continue;
+      seenFingerprints.add(fp);
+      ordered.push(v);
+    }
+  }
+
+  if (!shuffleTopTier || ordered.length <= 1) {
+    return ordered;
+  }
+
+  const windowSize = Math.min(ordered.length, Math.max(1, topTierWindow));
+  const topTier = ordered.slice(0, windowSize);
+  for (let i = topTier.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [topTier[i], topTier[j]] = [topTier[j], topTier[i]];
+  }
+  return [...topTier, ...ordered.slice(windowSize)];
 }

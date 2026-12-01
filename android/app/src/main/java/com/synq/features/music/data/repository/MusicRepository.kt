@@ -73,6 +73,28 @@ class MusicRepository @Inject constructor(
         return result
     }
 
+    suspend fun getArtistSongs(
+        id: String,
+        page: Int = 1,
+        limit: Int = 30,
+        provider: String? = null
+    ): AppResult<ArtistSongsPage> {
+        return safeApiCall { api.getArtistSongs(id, page, limit, provider) }
+            .map { it.toDomain() }
+    }
+
+    suspend fun getArtistRadio(
+        id: String,
+        artistName: String? = null,
+        limit: Int = 20,
+        excludeIds: List<String> = emptyList(),
+        provider: String? = null
+    ): AppResult<ArtistRadioResult> {
+        val excludeParam = excludeIds.distinct().takeLast(60).joinToString(",").ifBlank { null }
+        return safeApiCall { api.getArtistRadio(id, artistName, limit, excludeParam, provider) }
+            .map { it.toDomain() }
+    }
+
     suspend fun getPlaylist(id: String, provider: String? = null): AppResult<Playlist> {
         return safeApiCall { api.getPlaylist(id, provider) }
             .map { it.toDomain() }
@@ -106,9 +128,11 @@ class MusicRepository @Inject constructor(
         provider: String? = null,
         title: String? = null,
         artist: String? = null,
-        limit: Int = 10
+        limit: Int = 10,
+        excludeIds: List<String> = emptyList()
     ): AppResult<List<Song>> {
-        return safeApiCall { api.getRelated(songId, provider, title, artist, limit) }
+        val excludeParam = excludeIds.distinct().takeLast(60).joinToString(",").ifBlank { null }
+        return safeApiCall { api.getRelated(songId, provider, title, artist, limit, excludeParam) }
             .map { response -> response.songs.map { it.toDomain() } }
     }
 

@@ -67,6 +67,7 @@ export type RelatedSongsFetcher = (
   providerId?: string,
   seedTitle?: string,
   seedArtist?: string,
+  options?: { limit?: number; excludeIds?: string[]; userId?: string },
 ) => Promise<Song[]>;
 
 interface SocketMetadata {
@@ -861,6 +862,10 @@ export class Jam2Manager {
       try {
         const song = room.nowPlaying.item!.song;
         const artist = song.artists?.[0]?.name;
+        const excludeIds = [
+          song.id,
+          ...room.queue.map((q) => q.song.id),
+        ];
 
         // Fetch OUTSIDE mutex lock
         const candidates = await this.fetchRelatedSongs(
@@ -868,6 +873,7 @@ export class Jam2Manager {
           song.providerId,
           song.title,
           artist,
+          { limit: 10, excludeIds, userId: `jam:${room.code}` },
         );
 
         this.recsSeededForTrackSeq.set(room.code, room.nowPlaying.trackSeq);

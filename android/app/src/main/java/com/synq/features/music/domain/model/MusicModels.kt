@@ -76,7 +76,22 @@ data class Artist(
     val followerCount: Int,
     val topSongs: List<Song>,
     val albums: List<AlbumRef>,
-    val providerId: String
+    val providerId: String,
+    val totalSongs: Int = 0,
+    val hasMoreSongs: Boolean = false,
+    val nextSongPage: Int = 2
+)
+
+data class ArtistSongsPage(
+    val songs: List<Song>,
+    val total: Int,
+    val page: Int,
+    val hasMore: Boolean
+)
+
+data class ArtistRadioResult(
+    val songs: List<Song>,
+    val blendedSimilarArtists: Boolean
 )
 
 data class Playlist(

@@ -583,7 +583,7 @@ fun ArtistScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = if (showAllTopSongs) "Show Less" else "See All (${artist.topSongs.size})",
+                                            text = if (showAllTopSongs) "Show Less" else "See All (${artist.topSongs.size}${if (uiState.hasMoreSongs) "+" else ""})",
                                             color = PinkPrimary,
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontWeight = FontWeight.SemiBold
@@ -619,6 +619,36 @@ fun ArtistScreen(
                                         onAddToQueue = { musicViewModel.addToQueue(song) },
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                }
+
+                                if (showAllTopSongs && uiState.hasMoreSongs) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { viewModel.loadMoreSongs() },
+                                            enabled = !uiState.isLoadingMoreSongs,
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, PinkPrimary.copy(alpha = 0.5f))
+                                        ) {
+                                            if (uiState.isLoadingMoreSongs) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = PinkPrimary
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                            }
+                                            Text(
+                                                text = if (uiState.isLoadingMoreSongs) "Loading..." else "Load More Songs",
+                                                color = PinkPrimary,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

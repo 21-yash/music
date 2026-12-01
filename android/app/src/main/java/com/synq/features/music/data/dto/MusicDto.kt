@@ -4,6 +4,8 @@ import com.synq.features.music.domain.model.Album
 import com.synq.features.music.domain.model.AlbumRef
 import com.synq.features.music.domain.model.Artist
 import com.synq.features.music.domain.model.ArtistCredit
+import com.synq.features.music.domain.model.ArtistRadioResult
+import com.synq.features.music.domain.model.ArtistSongsPage
 import com.synq.features.music.domain.model.Playlist
 import com.synq.features.music.domain.model.SearchResults
 import com.synq.features.music.domain.model.Song
@@ -119,7 +121,10 @@ data class ArtistDto(
     val followerCount: Int = 0,
     val topSongs: List<SongDto> = emptyList(),
     val albums: List<AlbumRefDto> = emptyList(),
-    val providerId: String = ""
+    val providerId: String = "",
+    val totalSongs: Int = 0,
+    val hasMoreSongs: Boolean = false,
+    val nextSongPage: Int = 2
 ) {
     fun toDomain() = Artist(
         id = id,
@@ -129,7 +134,36 @@ data class ArtistDto(
         followerCount = followerCount,
         topSongs = topSongs.map { it.toDomain() },
         albums = albums.map { it.toDomain() },
-        providerId = providerId
+        providerId = providerId,
+        totalSongs = totalSongs,
+        hasMoreSongs = hasMoreSongs,
+        nextSongPage = nextSongPage
+    )
+}
+
+@Serializable
+data class ArtistSongsPageDto(
+    val songs: List<SongDto> = emptyList(),
+    val total: Int = 0,
+    val page: Int = 1,
+    val hasMore: Boolean = false
+) {
+    fun toDomain() = ArtistSongsPage(
+        songs = songs.map { it.toDomain() },
+        total = total,
+        page = page,
+        hasMore = hasMore
+    )
+}
+
+@Serializable
+data class ArtistRadioResponseDto(
+    val songs: List<SongDto> = emptyList(),
+    val blendedSimilarArtists: Boolean = false
+) {
+    fun toDomain() = ArtistRadioResult(
+        songs = songs.map { it.toDomain() },
+        blendedSimilarArtists = blendedSimilarArtists
     )
 }
 

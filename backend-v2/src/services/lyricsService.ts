@@ -276,6 +276,7 @@ interface Evaluated {
   lineCount: number;
   maxGapMs: number;
   foreign: boolean;             // mostly written in a script other than Latin/Devanagari
+  bilingual: boolean;           // likely bilingual/translated LRC (many shared timestamps across non-empty lines)
 }
 interface Rejection { id: number; reason: string; diff: number | null; }
 interface PoolEvaluation { synced: Evaluated[]; plain: Evaluated[]; rejected: Rejection[]; }
@@ -305,6 +306,25 @@ function maxGap(lines: LyricLine[]): number {
   let max = 0;
   for (let i = 1; i < lines.length; i++) max = Math.max(max, lines[i].timeMs - lines[i - 1].timeMs);
   return max;
+}
+
+const BILINGUAL_DUP_TS_RATIO = 0.25;
+
+/**
+ * Analyze parsed synced lines using unique timestamps among non-empty lines.
+ * Bilingual/translated LRCs place two lines at the exact same timestamp, which
+ * otherwise doubles raw line count and makes clean single-language LRCs look "incomplete".
+ */
+function analyzeSyncedLines(lines: LyricLine[]): { uniqueLineCount: number; bilingual: boolean } {
+  const nonEmpty = lines.filter((l) => l.text.trim().length > 0);
+  if (nonEmpty.length === 0) return { uniqueLineCount: 0, bilingual: false };
+
+  const uniqueTs = new Set(nonEmpty.map((l) => l.timeMs)).size;
+  const dupRatio = (nonEmpty.length - uniqueTs) / nonEmpty.length;
+  return {
+    uniqueLineCount: uniqueTs,
+    bilingual: nonEmpty.length >= 6 && dupRatio > BILINGUAL_DUP_TS_RATIO,
+  };
 }
 
 function evaluatePool(pool: Map<number, LrclibResponse>, ctx: MatchContext): PoolEvaluation {
@@ -357,15 +377,17 @@ function evaluatePool(pool: Map<number, LrclibResponse>, ctx: MatchContext): Poo
     const foreign = !!plainText && foreignRatio(plainText) > FOREIGN_MAX_RATIO;
 
     if (syncedOk) {
+      const { uniqueLineCount, bilingual } = analyzeSyncedLines(parsed);
       synced.push({
         id, item: c, diff, lines: parsed, plain: plainText,
-        lineCount: parsed.filter(l => l.text.trim().length > 0).length,
+        lineCount: uniqueLineCount,
         maxGapMs: maxGap(parsed),
         foreign,
+        bilingual,
       });
     }
     if (plainOk) {
-      plain.push({ id, item: c, diff, lines: [], plain: plainText, lineCount: countLines(plainText), maxGapMs: 0, foreign });
+      plain.push({ id, item: c, diff, lines: [], plain: plainText, lineCount: countLines(plainText), maxGapMs: 0, foreign, bilingual: false });
     }
     if (!syncedOk && !plainOk) {
       rejected.push({ id, reason: reasons.join(',') || 'no-lyrics', diff });
@@ -386,6 +408,8 @@ function rank(list: Evaluated[]): Evaluated[] {
     const aSolid = a.lineCount >= solidMin;
     const bSolid = b.lineCount >= solidMin;
     if (aSolid !== bSolid) return aSolid ? -1 : 1;
+    // Prefer single-language originals over bilingual/translated LRCs (duplicate timestamps)
+    if (a.bilingual !== b.bilingual) return a.bilingual ? 1 : -1;
     // Among complete submissions, prefer Latin/Devanagari over other scripts (soft preference, not a filter)
     if (a.foreign !== b.foreign) return a.foreign ? 1 : -1;
     const ad = a.diff ?? Infinity;

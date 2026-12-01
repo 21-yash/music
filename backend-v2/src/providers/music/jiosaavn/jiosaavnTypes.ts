@@ -44,6 +44,25 @@ export interface JioSaavnAutocompleteArtist {
 
 // ─── Song details ────────────────────────────────────────────────────
 
+export interface JioSaavnMoreInfo {
+  music?: string;
+  album_id?: string;
+  album?: string | { name: string; id: string; url: string };
+  label?: string;
+  encrypted_media_url?: string;
+  media_preview_url?: string;
+  duration?: string | number;
+  has_lyrics?: string | boolean;
+  release_date?: string;
+  primary_artists?: string;
+  singers?: string;
+  artistMap?: {
+    primary_artists?: Array<{ id: string; name: string; image: string }>;
+    featured_artists?: Array<{ id: string; name: string; image: string }>;
+    artists?: Array<{ id: string; name: string; image: string }>;
+  };
+}
+
 export interface JioSaavnRawSong {
   id: string;
   song?: string;
@@ -70,6 +89,7 @@ export interface JioSaavnRawSong {
   encrypted_media_url?: string;
   media_preview_url?: string;
   type?: string;
+  more_info?: JioSaavnMoreInfo;
 }
 
 // ─── Song details response (by ID) ──────────────────────────────────
@@ -97,15 +117,21 @@ export interface JioSaavnAlbumResponse {
 
 // ─── Artist details ──────────────────────────────────────────────────
 
+export interface JioSaavnSimilarArtist {
+  id?: string;
+  name?: string;
+  image_url?: string;
+}
+
 export interface JioSaavnArtistResponse {
   artistId?: string;
   id?: string;
   name?: string;
   image?: string;
-  bio?: Array<{ text: string }>;
+  bio?: Array<{ text: string }> | string;
   fan_count?: string | number;
   follower_count?: string | number;
-  topSongs?: JioSaavnRawSong[] | { songs?: JioSaavnRawSong[] };
+  topSongs?: JioSaavnRawSong[] | { songs?: JioSaavnRawSong[]; total?: number };
   topAlbums?: Array<{
     id?: string;
     albumid?: string;
@@ -114,7 +140,26 @@ export interface JioSaavnArtistResponse {
     album?: string;
     image?: string;
     imageUrl?: string;
-  }> | { albums?: Array<any> };
+  }> | { albums?: Array<any>; total?: number };
+  similarArtists?: JioSaavnSimilarArtist[];
+  urls?: {
+    songs?: string;
+    albums?: string;
+    overview?: string;
+  };
+}
+
+export interface JioSaavnWebRadioCreateResponse {
+  stationid?: string;
+  status?: string;
+  message?: string;
+  error?: string;
+}
+
+export interface JioSaavnWebRadioSongsResponse {
+  stationid?: string;
+  error?: string;
+  [index: string]: { song?: JioSaavnRawSong } | string | undefined;
 }
 
 // ─── Playlist details ────────────────────────────────────────────────

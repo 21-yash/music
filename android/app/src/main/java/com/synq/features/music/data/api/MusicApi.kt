@@ -56,6 +56,23 @@ interface MusicApi {
         @Query("provider") provider: String? = null
     ): ApiResponse<ArtistDto>
 
+    @GET("music/artists/{id}/songs")
+    suspend fun getArtistSongs(
+        @Path("id") id: String,
+        @Query("page") page: Int = 1,
+        @Query("limit") limit: Int = 30,
+        @Query("provider") provider: String? = null
+    ): ApiResponse<com.synq.features.music.data.dto.ArtistSongsPageDto>
+
+    @GET("music/artists/{id}/radio")
+    suspend fun getArtistRadio(
+        @Path("id") id: String,
+        @Query("name") name: String? = null,
+        @Query("limit") limit: Int = 20,
+        @Query("excludeIds") excludeIds: String? = null,
+        @Query("provider") provider: String? = null
+    ): ApiResponse<com.synq.features.music.data.dto.ArtistRadioResponseDto>
+
     @GET("music/playlists/{id}")
     suspend fun getPlaylist(
         @Path("id") id: String,
@@ -73,7 +90,8 @@ interface MusicApi {
         @Query("provider") provider: String? = null,
         @Query("title") title: String? = null,
         @Query("artist") artist: String? = null,
-        @Query("limit") limit: Int = 10
+        @Query("limit") limit: Int = 10,
+        @Query("excludeIds") excludeIds: String? = null
     ): ApiResponse<com.synq.features.music.data.dto.RelatedSongsResponseDto>
 
     @GET("music/lyrics")

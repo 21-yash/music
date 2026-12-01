@@ -54,6 +54,21 @@ export interface Artist {
   topSongs: Song[];
   albums: AlbumRef[];
   providerId: string;
+  totalSongs?: number;
+  hasMoreSongs?: boolean;
+  nextSongPage?: number;
+}
+
+export interface ArtistSongsPage {
+  songs: Song[];
+  total: number;
+  page: number;
+  hasMore: boolean;
+}
+
+export interface ArtistRadioResult {
+  songs: Song[];
+  blendedSimilarArtists: boolean;
 }
 
 export interface Playlist {

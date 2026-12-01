@@ -73,6 +73,46 @@ export async function getArtist(req: Request, res: Response, next: NextFunction)
   }
 }
 
+export async function getArtistSongs(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const id = req.params.id as string;
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 30;
+    const provider = req.query.provider as string | undefined;
+
+    const result = await musicService.getArtistSongs(id, page, limit, provider);
+    sendSuccess(res, result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getArtistRadio(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const id = req.params.id as string;
+    const artistName = req.query.name as string | undefined;
+    const provider = req.query.provider as string | undefined;
+    const limit = Number(req.query.limit) || 20;
+    const rawExclude = (req.query.excludeIds as string | undefined) || '';
+    const excludeIds = rawExclude
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 150);
+
+    const result = await musicService.getArtistRadio(id, {
+      artistName,
+      limit,
+      excludeIds,
+      userId: req.user?.userId,
+      providerId: provider,
+    });
+    sendSuccess(res, result);
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function getPlaylist(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const id = req.params.id as string;
@@ -176,13 +216,26 @@ export async function getRelated(req: Request, res: Response, next: NextFunction
     const provider = req.query.provider as string | undefined;
     const seedTitle = req.query.title as string | undefined;
     const seedArtist = req.query.artist as string | undefined;
+    const limit = Number(req.query.limit) || 10;
+    const rawExclude = (req.query.excludeIds as string | undefined) || '';
+    const excludeIds = rawExclude
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 150);
 
     if (!songId) {
       res.status(400).json({ success: false, error: { code: 'BAD_REQUEST', message: 'Song ID is required' } });
       return;
     }
 
-    const songs = await musicService.getRelatedSongs(songId, provider, seedTitle, seedArtist);
+    const songs = await musicService.getRelatedSongs(
+      songId,
+      provider,
+      seedTitle,
+      seedArtist,
+      { limit, excludeIds, userId: req.user?.userId },
+    );
     sendSuccess(res, { songs });
   } catch (error) {
     next(error);

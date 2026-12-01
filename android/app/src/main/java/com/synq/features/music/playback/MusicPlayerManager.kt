@@ -137,8 +137,15 @@ class MusicPlayerManager @Inject constructor(
     // Personal queue isolation for Jam sessions
     private val personalQueueStash = PersonalQueueStash()
 
-    // Artist Radio state tracking (ensures only this artist's songs play during radio)
+    // Artist Radio state tracking
     private var activeRadioArtist: String? = null
+    private var activeRadioArtistId: String? = null
+    private var activeRadioProviderId: String? = null
+    private var isFetchingArtistRadio = false
+    private var pendingArtistRadioAdvance = false
+    private var artistRadioSessionToken = 0L
+    private var artistRadioJob: Job? = null
+    private var shownArtistBlendToast = false
 
     // Lazy paging state for large playlists
     private var sourcePlaylist: List<Song>? = null
@@ -158,6 +165,8 @@ class MusicPlayerManager @Inject constructor(
     }
 
     private var positionTrackerJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var lyricsRequestToken = 0L
     private var isFetchingRecommendations = false
     private var pendingAutoAdvanceOnPrefetch = false
     private var isWidgetNextInFlight = false
@@ -461,7 +470,7 @@ class MusicPlayerManager @Inject constructor(
 
     fun playSong(song: Song) {
         if (jamInterceptor?.onPlaySong(song) == true) return
-        activeRadioArtist = null
+        clearArtistRadioState()
         sourcePlaylist = null
         nextSourceIndex = 0
         unshuffledQueue = null
@@ -479,7 +488,7 @@ class MusicPlayerManager @Inject constructor(
     fun setQueue(songs: List<Song>, startIndex: Int = 0) {
         if (songs.isEmpty()) return
         if (jamInterceptor?.onPlayQueue(songs, startIndex) == true) return
-        activeRadioArtist = null
+        clearArtistRadioState()
         lastPrefetchedNextId = null
         _recommendedSongIds.value = emptySet()
         val validIndex = startIndex.coerceIn(0, songs.size - 1)
@@ -528,12 +537,27 @@ class MusicPlayerManager @Inject constructor(
         }
     }
 
+    private fun clearArtistRadioState() {
+        artistRadioJob?.cancel()
+        artistRadioJob = null
+        artistRadioSessionToken++
+        activeRadioArtist = null
+        activeRadioArtistId = null
+        activeRadioProviderId = null
+        isFetchingArtistRadio = false
+        pendingArtistRadioAdvance = false
+        shownArtistBlendToast = false
+    }
+
     fun startArtistRadio(artist: Artist) {
         if (jamInterceptor?.onStartArtistRadio(artist) == true) return
+        clearArtistRadioState()
         sourcePlaylist = null
         nextSourceIndex = 0
         _recommendedSongIds.value = emptySet()
         activeRadioArtist = artist.name
+        activeRadioArtistId = artist.id
+        activeRadioProviderId = artist.providerId
 
         val initialTracks = if (artist.topSongs.isNotEmpty()) {
             artist.topSongs.shuffled()
@@ -548,42 +572,107 @@ class MusicPlayerManager @Inject constructor(
             _queue.value = initialTracks
             _currentIndex.value = 0
             loadAndPlay(seed)
+        } else {
+            _queue.value = emptyList()
+            _currentIndex.value = 0
         }
 
-        // Expand radio queue with more songs exclusively by this artist via search
-        scope.launch {
-            try {
-                val searchRes = repository.search(
-                    query = artist.name,
-                    provider = artist.providerId,
-                    limit = 50
-                )
-                if (searchRes is AppResult.Success && activeRadioArtist == artist.name) {
-                    val artistLower = artist.name.trim().lowercase()
-                    val artistSongs = searchRes.data.songs.filter { song ->
-                        song.artists.any { it.name.trim().lowercase().contains(artistLower) } ||
-                        song.primaryArtistName.trim().lowercase().contains(artistLower)
-                    }
+        prefetchArtistRadioMore(playNextWhenReady = initialTracks.isEmpty())
+    }
 
-                    val current = _queue.value
+    private fun reshuffleAndPlayRadioFallback() {
+        val q = _queue.value
+        if (q.isNotEmpty()) {
+            val reshuffled = q.shuffled()
+            _queue.value = reshuffled
+            _currentIndex.value = 0
+            loadAndPlay(reshuffled.first())
+        }
+    }
+
+    private fun prefetchArtistRadioMore(playNextWhenReady: Boolean = false) {
+        val radioArtistName = activeRadioArtist ?: return
+        val radioArtistId = activeRadioArtistId ?: radioArtistName
+        val radioProviderId = activeRadioProviderId
+        val sessionToken = artistRadioSessionToken
+
+        if (isFetchingArtistRadio) {
+            if (playNextWhenReady) {
+                pendingArtistRadioAdvance = true
+            }
+            return
+        }
+
+        if (!networkMonitor.isOnline.value) {
+            if (playNextWhenReady) reshuffleAndPlayRadioFallback()
+            return
+        }
+
+        isFetchingArtistRadio = true
+        pendingArtistRadioAdvance = playNextWhenReady
+
+        artistRadioJob = scope.launch {
+            var advanced = false
+            try {
+                val current = _queue.value
+                val excludeIds = (sessionPlayedIds + current.map { it.id }).distinct().takeLast(60)
+                val radioRes = repository.getArtistRadio(
+                    id = radioArtistId,
+                    artistName = radioArtistName,
+                    limit = 20,
+                    excludeIds = excludeIds,
+                    provider = radioProviderId
+                )
+                if (sessionToken != artistRadioSessionToken || activeRadioArtist != radioArtistName) {
+                    return@launch
+                }
+
+                if (radioRes is AppResult.Success) {
+                    val data = radioRes.data
                     val unique = SongDeduplicator.filterDuplicateSongs(
-                        incoming = artistSongs,
-                        existing = current,
+                        incoming = data.songs,
+                        existing = _queue.value,
                         sessionHistoryIds = sessionPlayedIds
                     )
 
-                    if (unique.isNotEmpty() && activeRadioArtist == artist.name) {
-                        if (current.isEmpty()) {
-                            val shuffled = unique.shuffled()
-                            _queue.value = shuffled
+                    if (data.blendedSimilarArtists && !shownArtistBlendToast && unique.isNotEmpty()) {
+                        shownArtistBlendToast = true
+                        com.synq.ui.toast.SynqToastManager.show(
+                            "Playing similar artists to $radioArtistName",
+                            com.synq.ui.toast.SynqToastType.INFO
+                        )
+                    }
+
+                    if (unique.isNotEmpty()) {
+                        val beforeSize = _queue.value.size
+                        _queue.update { it + unique }
+                        if (beforeSize == 0) {
+                            val first = unique.first()
+                            sessionPlayedIds.add(first.id)
                             _currentIndex.value = 0
-                            loadAndPlay(shuffled.first())
-                        } else {
-                            _queue.update { it + unique.shuffled() }
+                            loadAndPlay(first)
+                            advanced = true
+                        } else if (pendingArtistRadioAdvance) {
+                            val nextIdx = _currentIndex.value + 1
+                            if (nextIdx in _queue.value.indices) {
+                                _currentIndex.value = nextIdx
+                                loadAndPlay(_queue.value[nextIdx])
+                                advanced = true
+                            }
                         }
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            } finally {
+                val shouldAdvance = pendingArtistRadioAdvance
+                if (sessionToken == artistRadioSessionToken) {
+                    isFetchingArtistRadio = false
+                    pendingArtistRadioAdvance = false
+                    if (!advanced && shouldAdvance && activeRadioArtist == radioArtistName) {
+                        reshuffleAndPlayRadioFallback()
+                    }
+                }
+            }
         }
     }
 
@@ -849,9 +938,12 @@ class MusicPlayerManager @Inject constructor(
     }
 
     private fun fetchLyrics(song: Song) {
-        scope.launch {
-            _isLyricsLoading.value = true
-            _currentLyrics.value = null
+        lyricsJob?.cancel()
+        val token = ++lyricsRequestToken
+        _isLyricsLoading.value = true
+        _currentLyrics.value = null
+
+        lyricsJob = scope.launch {
             try {
                 val allArtists = if (song.artists.isNotEmpty()) {
                     song.artists.joinToString(", ") { it.name }
@@ -865,15 +957,24 @@ class MusicPlayerManager @Inject constructor(
                     songId = song.id,
                     provider = song.providerId
                 )
+                if (token != lyricsRequestToken || _playbackState.value.currentSong?.id != song.id) {
+                    return@launch
+                }
                 if (res is AppResult.Success) {
                     _currentLyrics.value = res.data
                 } else {
                     _currentLyrics.value = null
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
-                _currentLyrics.value = null
+                if (token == lyricsRequestToken && _playbackState.value.currentSong?.id == song.id) {
+                    _currentLyrics.value = null
+                }
             } finally {
-                _isLyricsLoading.value = false
+                if (token == lyricsRequestToken) {
+                    _isLyricsLoading.value = false
+                }
             }
         }
     }
@@ -891,12 +992,14 @@ class MusicPlayerManager @Inject constructor(
         pendingAutoAdvanceOnPrefetch = playNextWhenReady
         scope.launch {
             try {
+                val excludeIds = (sessionPlayedIds + _queue.value.map { it.id }).distinct().takeLast(60)
                 val res = repository.getRelatedSongs(
                     songId = seedSong.id,
                     provider = seedSong.providerId,
                     title = seedSong.title,
                     artist = seedSong.primaryArtistName,
-                    limit = 10
+                    limit = 10,
+                    excludeIds = excludeIds
                 )
                 if (res is AppResult.Success) {
                     val currentList = _queue.value
@@ -982,6 +1085,11 @@ class MusicPlayerManager @Inject constructor(
     }
 
     override fun stop() {
+        lyricsJob?.cancel()
+        lyricsJob = null
+        lyricsRequestToken++
+        _currentLyrics.value = null
+        _isLyricsLoading.value = false
         controller?.stop()
         controller?.clearMediaItems()
         stopPositionTracking()
@@ -1079,20 +1187,16 @@ class MusicPlayerManager @Inject constructor(
                         sourcePlaylist = null
                     }
                 }
+            } else if (activeRadioArtist != null && q.size - nextIdx <= 3) {
+                prefetchArtistRadioMore()
             } else if (activeRadioArtist == null && q.size - nextIdx <= 2) {
                 prefetchAutoplayRecommendations(q[nextIdx])
             }
         } else {
             // Queue ended:
             if (!isAutoSkip && activeRadioArtist != null) {
-                // Radio should only play songs of the artist: loop & reshuffle artist tracks
-                if (q.isNotEmpty()) {
-                    val reshuffled = q.shuffled()
-                    _queue.value = reshuffled
-                    _currentIndex.value = 0
-                    loadAndPlay(reshuffled.first())
-                    return
-                }
+                prefetchArtistRadioMore(playNextWhenReady = true)
+                return
             }
 
             // Check if more songs remain in the source playlist
@@ -1190,6 +1294,8 @@ class MusicPlayerManager @Inject constructor(
                 if (nextSourceIndex >= src.size) {
                     sourcePlaylist = null
                 }
+            } else if (activeRadioArtist != null && q.size - index <= 3) {
+                prefetchArtistRadioMore()
             } else if (activeRadioArtist == null && q.size - index <= 2) {
                 prefetchAutoplayRecommendations(q[index])
             }
@@ -1340,9 +1446,18 @@ class MusicPlayerManager @Inject constructor(
             recommendedSongIds = _recommendedSongIds.value,
             sourcePlaylist = sourcePlaylist,
             nextSourceIndex = nextSourceIndex,
-            activeRadioArtist = activeRadioArtist
+            activeRadioArtist = activeRadioArtist,
+            activeRadioArtistId = activeRadioArtistId,
+            activeRadioProviderId = activeRadioProviderId
         )
         activeRadioArtist = null
+        activeRadioArtistId = null
+        activeRadioProviderId = null
+        artistRadioJob?.cancel()
+        artistRadioJob = null
+        artistRadioSessionToken++
+        isFetchingArtistRadio = false
+        pendingArtistRadioAdvance = false
     }
 
     override fun restorePersonalQueue() {
@@ -1353,6 +1468,8 @@ class MusicPlayerManager @Inject constructor(
             sourcePlaylist = stashed.sourcePlaylist
             nextSourceIndex = stashed.nextSourceIndex
             activeRadioArtist = stashed.activeRadioArtist
+            activeRadioArtistId = stashed.activeRadioArtistId
+            activeRadioProviderId = stashed.activeRadioProviderId
             lastPrefetchedNextId = null
         }
         _jamRecommendedQids.value = emptySet()

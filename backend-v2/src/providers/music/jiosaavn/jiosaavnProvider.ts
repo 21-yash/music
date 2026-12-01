@@ -3,6 +3,7 @@ import type {
   Song,
   Album,
   Artist,
+  ArtistSongsPage,
   Playlist,
   SearchResults,
   StreamInfo,
@@ -18,10 +19,13 @@ import type {
   JioSaavnArtistResponse,
   JioSaavnPlaylistResponse,
   JioSaavnHomepageResponse,
+  JioSaavnWebRadioCreateResponse,
+  JioSaavnWebRadioSongsResponse,
 } from './jiosaavnTypes';
 import {
   mapSong,
   deduplicateAndRank,
+  deduplicateStationSongs,
   cleanText,
   upgradeImageUrl,
 } from './jiosaavnMapper';
@@ -257,68 +261,200 @@ export class JioSaavnProvider implements MusicProvider {
 
   // ─── Artist ──────────────────────────────────────────────────────
 
-  async getArtist(id: string): Promise<Artist | null> {
+  private async resolveArtistId(idOrName: string): Promise<string> {
+    const trimmed = idOrName.trim();
+    if (/^\d+$/.test(trimmed)) {
+      return trimmed;
+    }
+
+    const queryLower = trimmed.toLowerCase();
+    const popularMatch = POPULAR_ARTISTS.find(
+      (a) => a.name.toLowerCase() === queryLower,
+    );
+    if (popularMatch) {
+      return popularMatch.id;
+    }
+
     try {
-      let artistId = id.trim();
-      // If id is not numeric (e.g. an artist name), look up the real JioSaavn artist ID
-      if (!/^\d+$/.test(artistId)) {
-        try {
-          const searchParams = new URLSearchParams({
-            __call: 'search.getArtistResults',
-            _format: 'json',
-            _marker: '0',
-            cc: 'in',
-            q: artistId,
-          });
-          const searchData = await this.fetch<{ results?: Array<{ id: string; name: string }> }>(searchParams);
-          if (searchData?.results?.[0]?.id) {
-            artistId = String(searchData.results[0].id);
-          }
-        } catch (searchErr) {
-          logger.warn({ error: searchErr, query: artistId }, 'JioSaavn: failed to search artist by name');
+      const searchParams = new URLSearchParams({
+        __call: 'search.getArtistResults',
+        _format: 'json',
+        _marker: '0',
+        cc: 'in',
+        q: trimmed,
+      });
+      const searchData = await this.fetch<{
+        results?: Array<{
+          id: string;
+          name: string;
+          ctr?: number;
+          isRadioPresent?: boolean;
+        }>;
+      }>(searchParams);
+
+      const results = searchData?.results || [];
+      if (results.length > 0) {
+        const scored = [...results].sort((a, b) => {
+          const aName = cleanText(a.name).toLowerCase();
+          const bName = cleanText(b.name).toLowerCase();
+          const aExact = aName === queryLower ? 1 : 0;
+          const bExact = bName === queryLower ? 1 : 0;
+          if (aExact !== bExact) return bExact - aExact;
+
+          const aSolo = !aName.includes(',') && !aName.includes('&') ? 1 : 0;
+          const bSolo = !bName.includes(',') && !bName.includes('&') ? 1 : 0;
+          if (aSolo !== bSolo) return bSolo - aSolo;
+
+          const aRadio = a.isRadioPresent ? 1 : 0;
+          const bRadio = b.isRadioPresent ? 1 : 0;
+          if (aRadio !== bRadio) return bRadio - aRadio;
+
+          return (b.ctr || 0) - (a.ctr || 0);
+        });
+
+        if (scored[0]?.id) {
+          return String(scored[0].id);
         }
       }
+    } catch (searchErr) {
+      logger.warn(
+        { error: searchErr, query: trimmed },
+        'JioSaavn: failed to search artist by name',
+      );
+    }
+
+    return trimmed;
+  }
+
+  private async fetchArtistSearchFallback(
+    artistName: string,
+    artistId: string,
+    limit = 30,
+  ): Promise<Song[]> {
+    try {
+      const searchParams = new URLSearchParams({
+        __call: 'search.getResults',
+        _format: 'json',
+        _marker: '0',
+        cc: 'in',
+        q: artistName,
+        p: '1',
+        n: String(limit),
+      });
+      const searchData = await this.fetch<JioSaavnSearchResponse>(searchParams);
+      const nameLower = artistName.trim().toLowerCase();
+
+      return (searchData.results || [])
+        .map(mapSong)
+        .filter((s): s is Song => s !== null)
+        .filter((song) =>
+          song.artists.some(
+            (a) =>
+              (artistId && a.id === artistId) ||
+              a.name.trim().toLowerCase() === nameLower ||
+              a.name.trim().toLowerCase().includes(nameLower),
+          ),
+        );
+    } catch (searchErr) {
+      logger.warn(
+        { error: searchErr, artist: artistName },
+        'JioSaavn: fallback artist song search failed',
+      );
+      return [];
+    }
+  }
+
+  async getArtist(id: string): Promise<Artist | null> {
+    try {
+      const artistId = await this.resolveArtistId(id);
 
       const params = new URLSearchParams({
         __call: 'artist.getArtistPageDetails',
         _format: 'json',
         _marker: '0',
         cc: 'in',
-        artistId: artistId,
-        n_song: '20',
-        n_album: '10',
+        artistId,
+        n_song: '50',
+        n_album: '20',
+        page: '0',
       });
 
       const data = await this.fetch<JioSaavnArtistResponse>(params);
-      
+      const artistName = cleanText(data.name || '');
+
       const rawTopSongs = (data.topSongs as any)?.songs || data.topSongs || [];
-      const seenTitles = new Set<string>();
-      const topSongs = (Array.isArray(rawTopSongs) ? rawTopSongs : [])
+      const rawTotalSongs =
+        typeof (data.topSongs as any)?.total === 'number'
+          ? (data.topSongs as any).total
+          : undefined;
+
+      let candidateSongs = (Array.isArray(rawTopSongs) ? rawTopSongs : [])
         .map(mapSong)
-        .filter((s): s is Song => s !== null)
-        .filter(s => {
-          const cleanTitle = s.title
-            .toLowerCase()
-            .replace(/\(.*?\)/g, '')
-            .replace(/\[.*?\]/g, '')
-            .replace(/-.*/g, '')
-            .replace(/[^a-z0-9]/g, '');
-            
-          if (seenTitles.has(cleanTitle)) return false;
-          seenTitles.add(cleanTitle);
-          return true;
-        });
+        .filter((s): s is Song => s !== null);
+
+      let dedupedSongs = deduplicateAndRank(candidateSongs);
+      let nextSongPage = 2;
+
+      // If page 0 collapsed heavily due to remixes/versions and artist has more tracks, fetch page 1 too
+      if (dedupedSongs.length < 30 && rawTotalSongs !== undefined && rawTotalSongs > 50) {
+        try {
+          const page1Params = new URLSearchParams({
+            __call: 'artist.getArtistPageDetails',
+            _format: 'json',
+            _marker: '0',
+            cc: 'in',
+            artistId,
+            n_song: '50',
+            n_album: '0',
+            page: '1',
+          });
+          const page1Data = await this.fetch<JioSaavnArtistResponse>(page1Params);
+          const rawPage1Songs = (page1Data.topSongs as any)?.songs || page1Data.topSongs || [];
+          const page1Mapped = (Array.isArray(rawPage1Songs) ? rawPage1Songs : [])
+            .map(mapSong)
+            .filter((s): s is Song => s !== null);
+          if (page1Mapped.length > 0) {
+            dedupedSongs = deduplicateAndRank([...dedupedSongs, ...page1Mapped]);
+            nextSongPage = 3;
+          }
+        } catch {
+          // Keep page 0 songs if page 1 fetch fails
+        }
+      }
+
+      // Enrich sparse artist profiles using strict artist-filtered search
+      if (dedupedSongs.length < 15 && artistName) {
+        const searchSongs = await this.fetchArtistSearchFallback(
+          artistName,
+          artistId,
+          30,
+        );
+        if (searchSongs.length > 0) {
+          dedupedSongs = deduplicateAndRank([...dedupedSongs, ...searchSongs]);
+        }
+      }
+
+      // Cap initial payload to 40 top songs and 20 albums; more songs load via getArtistSongs
+      const initialSongs = dedupedSongs.slice(0, 40);
 
       const rawTopAlbums = (data.topAlbums as any)?.albums || data.topAlbums || [];
-      const albums: AlbumRef[] = (Array.isArray(rawTopAlbums) ? rawTopAlbums : []).map((a) => ({
-        id: a.albumid || a.id || '',
-        title: cleanText(a.album || a.title || a.name || ''),
-        imageUrl: upgradeImageUrl(a.imageUrl || a.image),
-      }));
+      const albums: AlbumRef[] = (Array.isArray(rawTopAlbums) ? rawTopAlbums : [])
+        .slice(0, 20)
+        .map((a) => ({
+          id: a.albumid || a.id || '',
+          title: cleanText(a.album || a.title || a.name || ''),
+          imageUrl: upgradeImageUrl(a.imageUrl || a.image),
+        }));
+
+      if (!artistName && initialSongs.length === 0 && albums.length === 0) {
+        return null;
+      }
 
       let parsedBio: any[] = [];
       if (typeof data.bio === 'string') {
-        try { parsedBio = JSON.parse(data.bio); } catch (e) {}
+        try {
+          parsedBio = JSON.parse(data.bio);
+        } catch {}
       } else if (Array.isArray(data.bio)) {
         parsedBio = data.bio;
       }
@@ -328,66 +464,125 @@ export class JioSaavnProvider implements MusicProvider {
         .filter(Boolean)
         .join(' ');
 
-      // If topSongs is empty and artist has a name, use lightweight search.getResults
-      if (topSongs.length === 0 && data.name) {
-        try {
-          const searchParams = new URLSearchParams({
-            __call: 'search.getResults',
-            _format: 'json',
-            _marker: '0',
-            cc: 'in',
-            q: cleanText(data.name),
-            p: '1',
-            n: '20',
-          });
-          const searchData = await this.fetch<JioSaavnSearchResponse>(searchParams);
-          const rawSearchSongs = searchData.results || [];
-          for (const rawS of rawSearchSongs) {
-            const mapped = mapSong(rawS);
-            if (!mapped) continue;
-            const cleanTitle = mapped.title
-              .toLowerCase()
-              .replace(/\(.*?\)/g, '')
-              .replace(/\[.*?\]/g, '')
-              .replace(/-.*/g, '')
-              .replace(/[^a-z0-9]/g, '');
-            if (!seenTitles.has(cleanTitle)) {
-              seenTitles.add(cleanTitle);
-              topSongs.push(mapped);
-            }
-          }
-        } catch (searchErr) {
-          logger.warn({ error: searchErr, artist: data.name }, 'JioSaavn: fallback song search failed');
-        }
-      }
-
       // Fallback artist image if JioSaavn API returned no valid image
       let artistImageUrl = upgradeImageUrl(data.image);
       if (!artistImageUrl) {
         const found = POPULAR_ARTISTS.find(
-          (a) => a.id === artistId || a.name.toLowerCase() === cleanText(data.name || '').toLowerCase()
+          (a) =>
+            a.id === artistId ||
+            a.name.toLowerCase() === artistName.toLowerCase(),
         );
         if (found) {
           artistImageUrl = found.imageUrl;
         }
       }
 
+      const totalSongs = rawTotalSongs ?? dedupedSongs.length;
+      const fetchedRawCount = nextSongPage === 3 ? 100 : 50;
+      const hasMoreSongs =
+        (rawTotalSongs !== undefined && rawTotalSongs > fetchedRawCount) ||
+        dedupedSongs.length > initialSongs.length;
+
       return {
-        id: data.artistId || data.id || id,
-        name: cleanText(data.name || ''),
+        id: data.artistId || data.id || artistId || id,
+        name: artistName,
         imageUrl: artistImageUrl,
         bio,
         followerCount:
           parseInt(String(data.fan_count || data.follower_count || '0'), 10) ||
           0,
-        topSongs,
+        topSongs: initialSongs,
         albums,
         providerId: this.id,
+        totalSongs,
+        hasMoreSongs,
+        nextSongPage,
       };
-    } catch (error: any) {
-      console.error('getArtist error details:', error.stack || error.message || error);
+    } catch (error) {
       logger.error({ error, artistId: id }, 'JioSaavn: failed to fetch artist');
       return null;
+    }
+  }
+
+  async getArtistSongs(
+    id: string,
+    page: number,
+    limit: number,
+  ): Promise<ArtistSongsPage> {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(Math.max(1, limit), 50);
+
+    try {
+      const artistId = await this.resolveArtistId(id);
+      const jioPage = safePage - 1; // JioSaavn artist pagination is 0-indexed
+
+      const params = new URLSearchParams({
+        __call: 'artist.getArtistPageDetails',
+        _format: 'json',
+        _marker: '0',
+        cc: 'in',
+        artistId,
+        n_song: String(Math.max(safeLimit, 40)),
+        n_album: '0',
+        page: String(jioPage),
+      });
+
+      const data = await this.fetch<JioSaavnArtistResponse>(params);
+      const rawTopSongs = (data.topSongs as any)?.songs || data.topSongs || [];
+      const rawTotal =
+        typeof (data.topSongs as any)?.total === 'number'
+          ? (data.topSongs as any).total
+          : 0;
+
+      const mapped = (Array.isArray(rawTopSongs) ? rawTopSongs : [])
+        .map(mapSong)
+        .filter((s): s is Song => s !== null);
+
+      const deduped = deduplicateAndRank(mapped).slice(0, safeLimit);
+      const hasMore =
+        rawTotal > 0
+          ? safePage * Math.max(safeLimit, 40) < rawTotal
+          : mapped.length >= safeLimit;
+
+      return {
+        songs: deduped,
+        total: rawTotal || deduped.length,
+        page: safePage,
+        hasMore,
+      };
+    } catch (error) {
+      logger.error(
+        { error, artistId: id, page: safePage },
+        'JioSaavn: failed to fetch paginated artist songs',
+      );
+      return { songs: [], total: 0, page: safePage, hasMore: false };
+    }
+  }
+
+  async getSimilarArtists(
+    id: string,
+  ): Promise<Array<{ id: string; name: string }>> {
+    try {
+      const artistId = await this.resolveArtistId(id);
+      const params = new URLSearchParams({
+        __call: 'artist.getArtistPageDetails',
+        _format: 'json',
+        _marker: '0',
+        cc: 'in',
+        artistId,
+        n_song: '0',
+        n_album: '0',
+      });
+      const data = await this.fetch<JioSaavnArtistResponse>(params);
+      return (data.similarArtists || [])
+        .filter((a) => a?.id && a?.name)
+        .map((a) => ({
+          id: String(a.id),
+          name: cleanText(a.name),
+        }));
+    } catch (error) {
+      logger.warn({ error, artistId: id }, 'JioSaavn: failed to fetch similar artists');
+      return [];
     }
   }
 
@@ -542,19 +737,116 @@ export class JioSaavnProvider implements MusicProvider {
     }
   }
 
-  // ─── Recommendations & Lyrics ───────────────────────────────────
+  // ─── Recommendations, WebRadio & Lyrics ──────────────────────────
 
-  async getRelatedSongs(songId: string): Promise<Song[]> {
+  async createSongRadioStation(songIds: string[]): Promise<string | null> {
+    const cleanIds = songIds.filter(Boolean).slice(0, 5);
+    if (cleanIds.length === 0) return null;
+
+    try {
+      const params = new URLSearchParams({
+        __call: 'webradio.createEntityStation',
+        api_version: '4',
+        ctx: 'android',
+        _format: 'json',
+        _marker: '0',
+        cc: 'in',
+        entity_id: JSON.stringify(cleanIds),
+        entity_type: 'queue',
+      });
+      const data = await this.fetch<JioSaavnWebRadioCreateResponse>(params);
+      return data?.stationid || null;
+    } catch (error) {
+      logger.warn(
+        { error, songIds: cleanIds },
+        'JioSaavn: failed to create song radio station',
+      );
+      return null;
+    }
+  }
+
+  async createArtistRadioStation(artistName: string): Promise<string | null> {
+    const cleanName = artistName.trim();
+    if (!cleanName) return null;
+
+    try {
+      const params = new URLSearchParams({
+        __call: 'webradio.createArtistStation',
+        api_version: '4',
+        ctx: 'android',
+        _format: 'json',
+        _marker: '0',
+        cc: 'in',
+        name: cleanName,
+        query: cleanName,
+      });
+      const data = await this.fetch<JioSaavnWebRadioCreateResponse>(params);
+      return data?.stationid || null;
+    } catch (error) {
+      logger.warn(
+        { error, artistName: cleanName },
+        'JioSaavn: failed to create artist radio station',
+      );
+      return null;
+    }
+  }
+
+  async getRadioStationSongs(
+    stationId: string,
+    count = 20,
+  ): Promise<Song[]> {
+    if (!stationId) return [];
+    try {
+      const params = new URLSearchParams({
+        __call: 'webradio.getSong',
+        api_version: '4',
+        ctx: 'android',
+        _format: 'json',
+        _marker: '0',
+        cc: 'in',
+        stationid: stationId,
+        k: String(Math.min(Math.max(1, count), 30)),
+        next: '1',
+      });
+      const raw = await this.fetch<JioSaavnWebRadioSongsResponse>(params);
+      if (!raw || typeof raw !== 'object') return [];
+
+      // Preserve numeric key order (0, 1, 2, ...) returned by JioSaavn webradio
+      const numericEntries = Object.entries(raw)
+        .filter(([key, val]) => /^\d+$/.test(key) && val && typeof val === 'object' && 'song' in val)
+        .sort(([a], [b]) => Number(a) - Number(b));
+
+      const songs: Song[] = [];
+      for (const [, entry] of numericEntries) {
+        const rawSong = (entry as { song?: JioSaavnRawSong }).song;
+        if (!rawSong) continue;
+        const mapped = mapSong(rawSong);
+        if (mapped) songs.push(mapped);
+      }
+      return songs;
+    } catch (error) {
+      logger.warn(
+        { error, stationId },
+        'JioSaavn: failed to fetch radio station songs',
+      );
+      return [];
+    }
+  }
+
+  async getLegacyRecoSongs(songId: string): Promise<Song[]> {
     try {
       const params = new URLSearchParams({
         __call: 'reco.getreco',
         api_version: '4',
         _format: 'json',
         _marker: '0',
+        cc: 'in',
         pid: songId,
       });
 
-      const raw = await this.fetch<Record<string, JioSaavnRawSong[]> | JioSaavnRawSong[]>(params);
+      const raw = await this.fetch<
+        Record<string, JioSaavnRawSong[]> | JioSaavnRawSong[]
+      >(params);
       let rawList: JioSaavnRawSong[] = [];
 
       if (Array.isArray(raw)) {
@@ -566,8 +858,29 @@ export class JioSaavnProvider implements MusicProvider {
         }
       }
 
-      const mapped = rawList.map(mapSong).filter((s): s is Song => s !== null);
-      return deduplicateAndRank(mapped);
+      return rawList.map(mapSong).filter((s): s is Song => s !== null);
+    } catch (error) {
+      logger.warn({ error, songId }, 'JioSaavn: failed to get reco.getreco');
+      return [];
+    }
+  }
+
+  async getRelatedSongs(songId: string): Promise<Song[]> {
+    try {
+      const stationId = await this.createSongRadioStation([songId]);
+      if (stationId) {
+        const stationSongs = await this.getRadioStationSongs(stationId, 20);
+        if (stationSongs.length > 0) {
+          return deduplicateStationSongs(stationSongs, {
+            excludedIds: new Set([songId]),
+          });
+        }
+      }
+
+      const legacy = await this.getLegacyRecoSongs(songId);
+      return deduplicateStationSongs(legacy, {
+        excludedIds: new Set([songId]),
+      });
     } catch (error) {
       logger.error({ error, songId }, 'JioSaavn: failed to get recommendations');
       return [];

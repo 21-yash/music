@@ -4,7 +4,14 @@ import { validate } from '../middleware/validate';
 import { authenticate } from '../middleware/authenticate';
 import { requireApiKey } from '../middleware/apiKey';
 import { musicLimiter, searchLimiter, streamLimiter } from '../middleware/rateLimit';
-import { searchSchema, idParamSchema, streamSchema } from './schemas/musicSchemas';
+import {
+  searchSchema,
+  idParamSchema,
+  streamSchema,
+  artistSongsSchema,
+  artistRadioSchema,
+  relatedSchema,
+} from './schemas/musicSchemas';
 
 const router = Router();
 
@@ -35,11 +42,27 @@ router.get('/albums/:id', musicLimiter, validate({ params: idParamSchema }), mus
 /** Get artist details */
 router.get('/artists/:id', musicLimiter, validate({ params: idParamSchema }), musicController.getArtist);
 
+/** Get paginated artist songs */
+router.get(
+  '/artists/:id/songs',
+  musicLimiter,
+  validate({ params: idParamSchema, query: artistSongsSchema.shape.query }),
+  musicController.getArtistSongs,
+);
+
+/** Get artist radio tracks (with similar-artist blending fallback) */
+router.get(
+  '/artists/:id/radio',
+  musicLimiter,
+  validate({ params: idParamSchema, query: artistRadioSchema.shape.query }),
+  musicController.getArtistRadio,
+);
+
 /** Get playlist details */
 router.get('/playlists/:id', musicLimiter, validate({ params: idParamSchema }), musicController.getPlaylist);
 
 /** Get related/recommended songs */
-router.get('/related', musicLimiter, musicController.getRelated);
+router.get('/related', musicLimiter, validate({ query: relatedSchema.shape.query }), musicController.getRelated);
 
 /** Get synchronized or plain lyrics */
 router.get('/lyrics', musicLimiter, musicController.getLyrics);

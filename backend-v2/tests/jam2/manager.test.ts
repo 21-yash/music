@@ -365,7 +365,17 @@ describe('Jam2Manager', () => {
 
       await vi.advanceTimersByTimeAsync(100);
 
-      expect(mockFetcher).toHaveBeenCalledWith('seed_song', 'jiosaavn', 'Song seed_song', 'Artist');
+      expect(mockFetcher).toHaveBeenCalledWith(
+        'seed_song',
+        'jiosaavn',
+        'Song seed_song',
+        'Artist',
+        {
+          limit: 10,
+          excludeIds: ['seed_song'],
+          userId: `jam:${room.code}`,
+        },
+      );
 
       const freshRoom = await store.getRoom(room.code);
       expect(freshRoom?.queue.length).toBe(2);

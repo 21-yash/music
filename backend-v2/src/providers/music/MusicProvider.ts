@@ -2,6 +2,8 @@ import type {
   Song,
   Album,
   Artist,
+  ArtistSongsPage,
+  ArtistRadioResult,
   Playlist,
   SearchResults,
   StreamInfo,
@@ -56,6 +58,15 @@ export interface MusicProvider {
   /** Get artist profile with top songs and albums. */
   getArtist(id: string): Promise<Artist | null>;
 
+  /** Get paginated songs for an artist profile. */
+  getArtistSongs?(id: string, page: number, limit: number): Promise<ArtistSongsPage>;
+
+  /** Get artist radio tracks (with optional similar-artist blending when catalog is exhausted). */
+  getArtistRadio?(
+    id: string,
+    options?: { artistName?: string; limit?: number; excludeIds?: Set<string> },
+  ): Promise<ArtistRadioResult>;
+
   /** Get playlist with its songs. */
   getPlaylist(id: string): Promise<Playlist | null>;
 
@@ -67,6 +78,18 @@ export interface MusicProvider {
 
   /** Get recommended/related songs for a given track. */
   getRelatedSongs?(songId: string): Promise<Song[]>;
+
+  /** Create a stateful song radio station and return its station ID. */
+  createSongRadioStation?(songIds: string[]): Promise<string | null>;
+
+  /** Create a stateful artist radio station (requires artist name) and return its station ID. */
+  createArtistRadioStation?(artistName: string): Promise<string | null>;
+
+  /** Fetch the next batch of songs from an active radio station. */
+  getRadioStationSongs?(stationId: string, count: number): Promise<Song[]>;
+
+  /** Get similar artists' IDs/names for an artist (used when blending artist radio). */
+  getSimilarArtists?(artistId: string): Promise<Array<{ id: string; name: string }>>;
 
   /** Get plain lyrics for a track if available. */
   getLyrics?(songId: string): Promise<string | null>;
