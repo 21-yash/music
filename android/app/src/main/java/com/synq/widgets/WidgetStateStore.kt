@@ -15,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -40,6 +42,8 @@ class WidgetStateStore @Inject constructor(
         private val KEY_SPORTS_STATE = stringPreferencesKey("sports_state_json")
         private const val ARTWORK_DIR = "widget_artwork"
     }
+
+    private val artworkMutex = Mutex()
 
     val musicSnapshotFlow: Flow<MusicWidgetSnapshot> = context.widgetDataStore.data.map { prefs ->
         decodeMusic(prefs[KEY_MUSIC_SNAPSHOT])
@@ -68,13 +72,15 @@ class WidgetStateStore @Inject constructor(
     }
 
     suspend fun clearMusicSnapshot() {
-        context.widgetDataStore.edit { prefs ->
-            prefs.remove(KEY_MUSIC_SNAPSHOT)
-        }
-        withContext(Dispatchers.IO) {
-            try {
-                File(context.filesDir, ARTWORK_DIR).deleteRecursively()
-            } catch (_: Exception) {
+        artworkMutex.withLock {
+            context.widgetDataStore.edit { prefs ->
+                prefs.remove(KEY_MUSIC_SNAPSHOT)
+            }
+            withContext(Dispatchers.IO) {
+                try {
+                    File(context.filesDir, ARTWORK_DIR).deleteRecursively()
+                } catch (_: Exception) {
+                }
             }
         }
     }
@@ -97,39 +103,43 @@ class WidgetStateStore @Inject constructor(
         return updated
     }
 
-    suspend fun saveArtworkBitmap(songId: String, bitmap: Bitmap): String? = withContext(Dispatchers.IO) {
-        try {
-            val dir = File(context.filesDir, ARTWORK_DIR).apply { mkdirs() }
-            val safeName = songId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64).ifBlank { "art" }
-            val target = File(dir, "$safeName.jpg")
-            // Keep only the active/last track artwork to avoid unbounded file growth
-            dir.listFiles()?.forEach { file ->
-                if (file.name != target.name) {
-                    file.delete()
-                }
-            }
-            val scaled = scaleDownIfNeeded(bitmap, maxPx = 192)
+    suspend fun saveArtworkBitmap(songId: String, bitmap: Bitmap): String? = artworkMutex.withLock {
+        withContext(Dispatchers.IO) {
             try {
-                FileOutputStream(target).use { out ->
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                val dir = File(context.filesDir, ARTWORK_DIR).apply { mkdirs() }
+                val safeName = songId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64).ifBlank { "art" }
+                val target = File(dir, "$safeName.jpg")
+                // Keep only the active/last track artwork to avoid unbounded file growth
+                dir.listFiles()?.forEach { file ->
+                    if (file.name != target.name) {
+                        file.delete()
+                    }
                 }
-            } finally {
-                if (scaled !== bitmap) {
-                    scaled.recycle()
+                val scaled = scaleDownIfNeeded(bitmap, maxPx = 192)
+                try {
+                    FileOutputStream(target).use { out ->
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                    }
+                } finally {
+                    if (scaled !== bitmap) {
+                        scaled.recycle()
+                    }
                 }
+                target.absolutePath
+            } catch (_: Exception) {
+                null
             }
-            target.absolutePath
-        } catch (_: Exception) {
-            null
         }
     }
 
     suspend fun clearAll() {
-        context.widgetDataStore.edit { it.clear() }
-        withContext(Dispatchers.IO) {
-            try {
-                File(context.filesDir, ARTWORK_DIR).deleteRecursively()
-            } catch (_: Exception) {
+        artworkMutex.withLock {
+            context.widgetDataStore.edit { it.clear() }
+            withContext(Dispatchers.IO) {
+                try {
+                    File(context.filesDir, ARTWORK_DIR).deleteRecursively()
+                } catch (_: Exception) {
+                }
             }
         }
     }

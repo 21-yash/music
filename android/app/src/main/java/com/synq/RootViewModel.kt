@@ -101,6 +101,7 @@ class RootViewModel @Inject constructor(
                     notificationRepository.syncFcmTokenIfAvailable()
                 } else {
                     _user.value = null
+                    _pendingOpenPlayer.value = false
                 }
             }
         }
@@ -123,6 +124,7 @@ class RootViewModel @Inject constructor(
     }
 
     fun onOpenPlayerRequested() {
+        if (isLoggedIn.value == false) return
         _pendingOpenPlayer.value = true
     }
 
@@ -143,6 +145,7 @@ class RootViewModel @Inject constructor(
 
     fun logout() {
         viewModelScope.launch {
+            _pendingOpenPlayer.value = false
             notificationRepository.unregisterCurrentToken()
             jamSessionManager.leaveJam()
             playerManager.stop()

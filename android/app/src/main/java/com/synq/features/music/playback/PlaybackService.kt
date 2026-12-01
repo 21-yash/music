@@ -384,6 +384,12 @@ class PlaybackService : MediaSessionService() {
                 setSmallIcon(R.drawable.ic_notification)
             }
         setMediaNotificationProvider(notificationProvider)
+
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                musicPlayerManagerProvider.get().onForegroundServiceStartNotAllowed()
+            }
+        })
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -401,6 +407,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        clearListener()
         mediaSession?.run {
             player.release()
             release()

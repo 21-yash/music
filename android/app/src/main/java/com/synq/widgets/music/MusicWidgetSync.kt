@@ -15,14 +15,20 @@ import com.synq.features.music.playback.MusicPlayerManager
 import com.synq.widgets.WidgetPresence
 import com.synq.widgets.WidgetStateStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -43,8 +49,13 @@ class MusicWidgetSync @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val imageLoader by lazy { ImageLoader(context) }
+    private val syncMutex = Mutex()
 
     private val started = AtomicBoolean(false)
+
+    companion object {
+        private const val ARTWORK_TIMEOUT_MS = 5_000L
+    }
 
     fun start() {
         if (!started.compareAndSet(false, true)) return
@@ -66,14 +77,16 @@ class MusicWidgetSync @Inject constructor(
                 )
             }
                 .distinctUntilChanged()
-                .collect { key ->
-                    if (!widgetPresence.hasMusicWidgetsFast()) return@collect
+                .collectLatest { key ->
+                    if (!widgetPresence.hasMusicWidgetsFast()) return@collectLatest
                     val loggedIn = try {
                         tokenStorage.isLoggedIn.first()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                         false
                     }
-                    if (!loggedIn) return@collect
+                    if (!loggedIn) return@collectLatest
                     if (key.songId.isNotBlank()) {
                         syncActiveSong(key)
                     } else {
@@ -89,11 +102,7 @@ class MusicWidgetSync @Inject constructor(
                 .collect { loggedIn ->
                     if (!widgetPresence.hasMusicWidgetsFast()) return@collect
                     if (!loggedIn) {
-                        stateStore.clearMusicSnapshot()
-                        try {
-                            MusicGlanceWidget().updateAll(context)
-                        } catch (_: Exception) {
-                        }
+                        clearMusicSnapshot()
                     } else {
                         refreshFromCurrentState()
                     }
@@ -107,10 +116,7 @@ class MusicWidgetSync @Inject constructor(
                 .distinctUntilChanged()
                 .collect {
                     if (!widgetPresence.hasMusicWidgetsFast()) return@collect
-                    try {
-                        MusicGlanceWidget().updateAll(context)
-                    } catch (_: Exception) {
-                    }
+                    updateWidgetUi()
                 }
         }
     }
@@ -119,15 +125,13 @@ class MusicWidgetSync @Inject constructor(
         if (!widgetPresence.hasMusicWidgetsFast()) return
         val isLoggedIn = try {
             tokenStorage.isLoggedIn.first()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             false
         }
         if (!isLoggedIn) {
-            stateStore.clearMusicSnapshot()
-            try {
-                MusicGlanceWidget().updateAll(context)
-            } catch (_: Exception) {
-            }
+            clearMusicSnapshot()
             return
         }
         val state = playerManager.playbackState.value
@@ -149,80 +153,119 @@ class MusicWidgetSync @Inject constructor(
         }
     }
 
+    suspend fun clearMusicSnapshot() {
+        syncMutex.withLock {
+            stateStore.clearMusicSnapshot()
+        }
+        updateWidgetUi()
+    }
+
     private suspend fun syncActiveSong(key: PlaybackRenderKey) {
-        val existing = stateStore.readMusicSnapshot()
-        val cachedArtworkPath = resolveArtworkFile(
-            songId = key.songId,
-            artworkUrl = key.artworkUrl,
-            existing = existing
-        )
-        val snapshot = MusicWidgetSnapshot(
+        syncSnapshotWithArtwork(
             songId = key.songId,
             title = key.title,
-            artist = key.artist.ifBlank { "Synq" },
+            artist = key.artist,
             artworkUrl = key.artworkUrl,
-            artworkFilePath = cachedArtworkPath,
             isPlaying = key.isPlaying,
             isIdleResume = false,
             isInJam = key.isInJam,
-            updatedAtMs = System.currentTimeMillis(),
         )
-        stateStore.writeMusicSnapshot(snapshot)
-        try {
-            MusicGlanceWidget().updateAll(context)
-        } catch (_: Exception) {
-        }
     }
 
     private suspend fun syncIdleFromHistory(isInJam: Boolean) {
         val lastSong: Song? = try {
             recentlyPlayedRepository.getRecentSongsList().firstOrNull()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
-        val existing = stateStore.readMusicSnapshot()
-        val snapshot = if (lastSong != null) {
-            val cachedArtworkPath = resolveArtworkFile(
-                songId = lastSong.id,
-                artworkUrl = lastSong.imageUrl,
-                existing = existing
-            )
-            MusicWidgetSnapshot(
+        if (lastSong != null) {
+            syncSnapshotWithArtwork(
                 songId = lastSong.id,
                 title = lastSong.title,
-                artist = lastSong.primaryArtistName.ifBlank { "Synq" },
+                artist = lastSong.primaryArtistName,
                 artworkUrl = lastSong.imageUrl,
-                artworkFilePath = cachedArtworkPath,
                 isPlaying = false,
                 isIdleResume = true,
                 isInJam = isInJam,
-                updatedAtMs = System.currentTimeMillis(),
             )
         } else {
-            MusicWidgetSnapshot(isPlaying = false, isIdleResume = true, isInJam = isInJam)
-        }
-        stateStore.writeMusicSnapshot(snapshot)
-        try {
-            MusicGlanceWidget().updateAll(context)
-        } catch (_: Exception) {
+            syncMutex.withLock {
+                stateStore.writeMusicSnapshot(
+                    MusicWidgetSnapshot(isPlaying = false, isIdleResume = true, isInJam = isInJam)
+                )
+            }
+            updateWidgetUi()
         }
     }
 
-    private suspend fun resolveArtworkFile(
+    private suspend fun syncSnapshotWithArtwork(
         songId: String,
+        title: String,
+        artist: String,
         artworkUrl: String?,
-        existing: MusicWidgetSnapshot,
-    ): String? {
-        if (existing.songId == songId &&
-            !existing.artworkFilePath.isNullOrBlank() &&
-            stateStore.loadArtworkBitmap(existing.artworkFilePath) != null
-        ) {
-            return existing.artworkFilePath
+        isPlaying: Boolean,
+        isIdleResume: Boolean,
+        isInJam: Boolean,
+    ) {
+        var cachedArtworkPath: String? = null
+        syncMutex.withLock {
+            val existing = stateStore.readMusicSnapshot()
+            cachedArtworkPath = if (
+                existing.songId == songId &&
+                !existing.artworkFilePath.isNullOrBlank() &&
+                stateStore.loadArtworkBitmap(existing.artworkFilePath) != null
+            ) {
+                existing.artworkFilePath
+            } else {
+                null
+            }
+            val textSnapshot = MusicWidgetSnapshot(
+                songId = songId,
+                title = title,
+                artist = artist.ifBlank { "Synq" },
+                artworkUrl = artworkUrl,
+                artworkFilePath = cachedArtworkPath,
+                isPlaying = isPlaying,
+                isIdleResume = isIdleResume,
+                isInJam = isInJam,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+            stateStore.writeMusicSnapshot(textSnapshot)
         }
-        if (artworkUrl.isNullOrBlank()) return null
+        updateWidgetUi()
 
-        val bitmap = fetchSmallBitmap(artworkUrl) ?: return null
-        return stateStore.saveArtworkBitmap(songId, bitmap)
+        if (cachedArtworkPath == null && !artworkUrl.isNullOrBlank()) {
+            val bitmap = try {
+                withTimeout(ARTWORK_TIMEOUT_MS) {
+                    fetchSmallBitmap(artworkUrl)
+                }
+            } catch (_: TimeoutCancellationException) {
+                null
+            }
+            if (bitmap != null) {
+                var wroteArtwork = false
+                syncMutex.withLock {
+                    val latest = stateStore.readMusicSnapshot()
+                    if (latest.songId == songId && latest.isIdleResume == isIdleResume) {
+                        val savedPath = stateStore.saveArtworkBitmap(songId, bitmap)
+                        if (savedPath != null) {
+                            stateStore.writeMusicSnapshot(
+                                latest.copy(
+                                    artworkFilePath = savedPath,
+                                    updatedAtMs = System.currentTimeMillis(),
+                                )
+                            )
+                            wroteArtwork = true
+                        }
+                    }
+                }
+                if (wroteArtwork) {
+                    updateWidgetUi()
+                }
+            }
+        }
     }
 
     private suspend fun fetchSmallBitmap(url: String): Bitmap? {
@@ -238,8 +281,17 @@ class MusicWidgetSync @Inject constructor(
             } else {
                 null
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private suspend fun updateWidgetUi() {
+        try {
+            MusicGlanceWidget().updateAll(context)
+        } catch (_: Exception) {
         }
     }
 

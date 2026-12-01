@@ -26,8 +26,11 @@ class TogglePlayPauseAction : ActionCallback {
         if (!loggedIn) return
         val playerManager = entryPoint.musicPlayerManager()
         if (playerManager.isInJamSession.value) return
+        val snapshot = entryPoint.widgetStateStore().readMusicSnapshot()
         entryPoint.musicWidgetSync().start()
-        playerManager.resumeOrToggleFromWidget()
+        playerManager.resumeOrToggleFromWidget(
+            allowIdleResume = snapshot.isIdleResume && !snapshot.isPlaying
+        )
         entryPoint.musicWidgetSync().refreshFromCurrentState()
     }
 }

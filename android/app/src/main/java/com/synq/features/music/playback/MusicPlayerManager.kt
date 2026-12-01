@@ -230,7 +230,15 @@ class MusicPlayerManager @Inject constructor(
      * resetting poisoned futures on prior failure to prevent dropped widget commands.
      */
     suspend fun ensureControllerReady(): MediaController? = withContext(Dispatchers.Main) {
-        controller?.let { return@withContext it }
+        controller?.let { cached ->
+            if (cached.isConnected) {
+                return@withContext cached
+            }
+            cached.removeListener(playerListener)
+            controller = null
+            controllerFuture?.let { MediaController.releaseFuture(it) }
+            controllerFuture = null
+        }
         var future = controllerFuture
         if (future != null && future.isDone) {
             val existing = try {
@@ -238,11 +246,13 @@ class MusicPlayerManager @Inject constructor(
             } catch (_: Exception) {
                 null
             }
-            if (existing != null) {
+            if (existing != null && existing.isConnected) {
                 controller = existing
                 return@withContext existing
             }
-            // Prior future failed or was cancelled — reset and retry cleanly
+            // Prior future failed, was cancelled, or disconnected — reset and retry cleanly
+            existing?.removeListener(playerListener)
+            MediaController.releaseFuture(future)
             controllerFuture = null
             future = null
         }
@@ -258,7 +268,7 @@ class MusicPlayerManager @Inject constructor(
                 activeFuture.addListener(
                     {
                         val resolved = try {
-                            activeFuture.get().also { controller = it }
+                            activeFuture.get().takeIf { it.isConnected }?.also { controller = it }
                         } catch (_: Exception) {
                             if (controllerFuture === activeFuture) {
                                 controllerFuture = null
@@ -275,15 +285,20 @@ class MusicPlayerManager @Inject constructor(
 
     /**
      * Handles Play/Pause from the home screen widget: disabled during Jam sessions;
-     * otherwise toggles active playback or plays the most recently played track when idle.
+     * otherwise toggles active playback or plays the most recently played track when idle
+     * (only when [allowIdleResume] is true, i.e., the widget shows the idle "Resume" state).
      */
-    suspend fun resumeOrToggleFromWidget() = withContext(Dispatchers.Main) {
+    suspend fun resumeOrToggleFromWidget(allowIdleResume: Boolean = true) = withContext(Dispatchers.Main) {
         if (_isInJamSession.value) return@withContext
         val ctrl = ensureControllerReady()
-        if (_playbackState.value.currentSong != null && ctrl?.currentMediaItem != null) {
+        if (ctrl?.currentMediaItem != null) {
+            if (_playbackState.value.currentSong == null) {
+                syncStateFromController(ctrl)
+            }
             togglePlayPause()
             return@withContext
         }
+        if (!allowIdleResume) return@withContext
         val lastSong = try {
             withContext(Dispatchers.IO) { recentlyPlayedRepository.getRecentSongsList().firstOrNull() }
         } catch (_: Exception) {
@@ -810,29 +825,27 @@ class MusicPlayerManager @Inject constructor(
             .setMediaMetadata(mediaMetadata)
             .build()
 
-        try {
-            controller?.apply {
-                setMediaItem(mediaItem)
-                if (initialPositionMs > 0L) {
-                    seekTo(initialPositionMs)
-                }
-                prepare()
-                if (playWhenReady) {
-                    play()
-                } else {
-                    pause()
-                }
+        controller?.apply {
+            setMediaItem(mediaItem)
+            if (initialPositionMs > 0L) {
+                seekTo(initialPositionMs)
             }
-        } catch (e: IllegalStateException) {
-            // Guards ForegroundServiceStartNotAllowedException on Android 12+ background starts
-            stopPositionTracking()
-            _playbackState.update { it.copy(isPlaying = false, error = "Open Synq to start playback") }
-            return
+            prepare()
+            if (playWhenReady) {
+                play()
+            } else {
+                pause()
+            }
         }
 
         if (playWhenReady) {
             startPositionTracking()
         }
+    }
+
+    fun onForegroundServiceStartNotAllowed() {
+        stopPositionTracking()
+        _playbackState.update { it.copy(isPlaying = false, error = "Open Synq to start playback") }
     }
 
     private fun fetchLyrics(song: Song) {
